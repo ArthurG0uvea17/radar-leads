@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Radar de leads · {{ gerado_em }}</title>
+<style>
+  :root { --bg:#f6f5f2; --card:#fff; --ink:#1d1c1a; --muted:#6b6860; --line:#e4e1da; --accent:#1f6f5c;
+          --warn:#9a5b00; --warn-bg:#fff4e0; --chip:#eef3f1; --neg:#8a2f2f; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#151514; --card:#1e1e1c; --ink:#ecebe6; --muted:#a19e95; --line:#33322e; --accent:#6cc4a9;
+            --warn:#f0b35a; --warn-bg:#2e2516; --chip:#24302c; --neg:#e08a8a; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 920px; margin: 0 auto; padding: 32px 20px 64px; }
+  header h1 { font-size: 22px; margin: 0 0 4px; }
+  header p { margin: 0; color: var(--muted); }
+  .resumo { display:flex; flex-wrap:wrap; gap:8px 20px; margin:16px 0 24px; color:var(--muted); font-size:14px; }
+  .resumo b { color: var(--ink); font-variant-numeric: tabular-nums; }
+  .oportunidade { font-size:14px; margin: 6px 0 10px; }
+  .nota { color:var(--muted); font-size:14px; margin: 0 0 16px; }
+  .aviso { background:var(--warn-bg); color:var(--warn); border-radius:8px; padding:10px 14px; margin: 0 0 16px; font-size:14px; }
+  .lead { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:18px 20px; margin:0 0 14px; }
+  .topo { display:flex; justify-content:space-between; gap:12px; align-items:baseline; }
+  .topo h2 { font-size:17px; margin:0; }
+  .score { font-variant-numeric: tabular-nums; font-weight:600; color:var(--accent); white-space:nowrap; }
+  .meta { color:var(--muted); font-size:13px; margin:2px 0 10px; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; margin: 0 0 12px; }
+  .chip { background:var(--chip); border-radius:999px; padding:2px 10px; font-size:12.5px; }
+  .chip.neg { color: var(--neg); }
+  dl { display:grid; grid-template-columns: 110px 1fr; gap:4px 12px; margin:0 0 12px; font-size:14px; }
+  dt { color:var(--muted); }
+  dd { margin:0; overflow-wrap:anywhere; }
+  a { color: var(--accent); }
+  details { border-top:1px solid var(--line); padding-top:10px; }
+  summary { cursor:pointer; font-size:14px; color:var(--muted); }
+  pre { white-space:pre-wrap; font: 14px/1.5 system-ui, sans-serif; background:var(--bg); border-radius:8px; padding:12px; margin:10px 0 8px; }
+  button { font:inherit; font-size:13px; border:1px solid var(--line); background:var(--card); color:var(--ink); border-radius:6px; padding:4px 10px; cursor:pointer; }
+  .vazio { color:var(--muted); padding: 24px 0; }
+  footer { color:var(--muted); font-size:12.5px; margin-top:28px; }
+  .checar { color:#9a3412; font-size:12.5px; font-weight:600; }
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>Radar de leads</h1>
+  <p>Gerado em {{ gerado_em }} · versão do score {{ cfg.scoring.versao }}</p>
+</header>
+
+<div class="resumo">
+  <span><b>{{ sel.leads|length }}</b> leads neste relatório (de {{ sel.elegiveis }} que passam nos filtros)</span>
+  <span><b>{{ sel.candidatos }}</b> candidatos avaliados</span>
+  <span><b>{{ sel.omitidos_pessoa_fisica }}</b> MEI/empresário individual omitidos (dados pessoais){% if sel.omitidos_nome_de_pessoa %}, {{ sel.omitidos_nome_de_pessoa }} deles pelo nome (sem CNPJ){% endif %}</span>
+  {% if cfg.relatorio.mei_canal_publico %}<span><b>{{ sel.mei_com_canal_publico }}</b> MEI/empresário individual com canal público (só o canal do negócio)</span>{% endif %}
+  <span><b>{{ sel.fora_do_alvo }}</b> fora das categorias-alvo</span>
+  <span><b>{{ sel.leads|selectattr("tipo_nao_verificado")|list|length }}</b> com tipo não verificado (sem CNPJ; podem ser MEI)</span>
+  {% if cfg.grandes_e_redes.omitir_do_relatorio %}<span><b>{{ sel.grandes_e_redes|length }}</b> lugares grandes ou redes</span>{% endif %}
+  <span><b>{{ sel.suprimidos }}</b> na lista de opt-out</span>
+  <span><b>{{ sel.sem_contato }}</b> sem telefone, WhatsApp nem e-mail (fora do relatório; seguem no CSV)</span>
+</div>
+
+{% if sel.grandes_e_redes %}
+<p class="nota">Fora do relatório por serem lugares grandes ou redes (seguem no CSV): {% for nome, motivo in sel.grandes_e_redes %}{{ nome }} ({{ motivo }}){% if not loop.last %}; {% endif %}{% endfor %}</p>
+{% endif %}
+
+{% if remetente_placeholder %}
+<p class="aviso">Os rascunhos usam placeholders de remetente. Preencha <code>remetente</code> em <code>config.local.yaml</code> antes de usar.</p>
+{% endif %}
+<p class="aviso">Nada é enviado automaticamente. Revise cada rascunho e confira os dados antes de contatar.</p>
+<p class="nota">Assinatura para a segunda mensagem, se responderem: {{ assinatura_segunda }}</p>
+{% if perfis_privacidade %}
+<div class="nota"><b>Privacidade por país.</b> {{ aviso_juridico }}
+  <ul>{% for rotulo, aviso in perfis_privacidade %}<li><b>{{ rotulo }}</b>: {{ aviso }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+
+{% for l in sel.leads %}
+<article class="lead" id="lead-{{ l.id }}">
+  <div class="topo">
+    <h2>{{ l.nome }}</h2>
+    <span class="score">score {{ '%.0f'|format(l.score) }}</span>
+  </div>
+  <div class="meta">#{{ l.id }} · {{ l.categoria_rotulo }} · {{ l.cidade or '-' }}{% if l.regiao %}/{{ l.regiao }}{% endif %}{% if l.exterior %} · {{ l.pais }}{% endif %} · {{ l.classe_rotulo }}{% if l.confianca and l.classe_site == 'sem_site' %} (confiança {{ l.confianca }}){% endif %}{% if l.tecnologia %} · {{ l.tecnologia }}{% endif %}{% if l.abertura %} · {{ l.abertura }}{% endif %} · fontes: {{ l.fontes|join(', ') }}</div>
+  {% if cfg.oportunidades.mostrar_no_relatorio %}<p class="oportunidade"><b>Oportunidade: {{ l.oportunidade_rotulo }}</b>: {{ l.oportunidade_motivo }}{% if l.oportunidades_secundarias %}<br><span class="meta">Também: {% for o in l.oportunidades_secundarias %}{{ o.rotulo }} ({{ o.motivo }}){% if not loop.last %}; {% endif %}{% endfor %}</span>{% endif %}</p>{% endif %}
+  {% if l.exterior %}<p class="aviso"><b>{{ l.privacidade_rotulo }}</b>: {{ l.privacidade_aviso }} <span class="meta">({{ aviso_juridico }})</span></p>{% endif %}
+  {% for a in l.avisos %}<p class="aviso">Atenção: {{ a }}</p>{% endfor %}
+  <div class="chips">
+    {% for rotulo, pts in l.motivos %}<span class="chip{% if pts < 0 %} neg{% endif %}">{{ rotulo }} {{ '%+.0f'|format(pts) }}</span>{% endfor %}
+  </div>
+  <dl>
+    {% if l.whatsapp %}<dt>WhatsApp</dt><dd><a href="{{ l.whatsapp_link }}" target="_blank" rel="noopener">{{ l.whatsapp }}</a>{% if l.whatsapp_origem == 'celular_br' %} <span class="meta">(celular, WhatsApp não confirmado)</span>{% endif %}{% if 'whatsapp' in l.checar %} <span class="checar">{{ checar_regra_local }}</span>{% endif %}</dd>{% endif %}
+    {% if l.telefone %}<dt>Telefone</dt><dd><a href="tel:{{ l.telefone_e164 }}">{{ l.telefone }}</a>{% if 'telefone' in l.checar %} <span class="checar">{{ checar_regra_local }}</span>{% endif %}</dd>{% endif %}
+    {% if l.email %}<dt>E-mail</dt><dd><a href="mailto:{{ l.email }}">{{ l.email }}</a>{% if 'email' in l.checar %} <span class="checar">{{ checar_regra_local }}</span>{% endif %}</dd>{% endif %}
+    {% if l.site %}<dt>Site</dt><dd><a href="{{ l.site }}" target="_blank" rel="noopener">{{ l.site }}</a></dd>{% endif %}
+    {% for rede, url in l.redes.items() %}<dt>{{ rede|capitalize }}</dt><dd><a href="{{ url }}" target="_blank" rel="noopener">{{ url }}</a></dd>{% endfor %}
+    {% if l.endereco %}<dt>Endereço</dt><dd>{{ l.endereco }}</dd>{% endif %}
+  </dl>
+  <details>
+    <summary>Rascunho ({{ l.idioma_rotulo }}{% if l.idioma_sem_traducao %}; {{ l.idioma_sem_traducao }} ainda sem tradução{% endif %})</summary>
+    <pre id="r-{{ l.id }}">{{ l.rascunho }}</pre>
+    <button type="button" onclick="navigator.clipboard.writeText(document.getElementById('r-{{ l.id }}').innerText).then(()=>{this.textContent='Copiado'})">Copiar texto</button>
+  </details>
+</article>
+{% else %}
+<p class="vazio">Nenhum lead novo para este relatório.</p>
+{% endfor %}
+
+<footer>
+  Atualize o funil com <code>radar status &lt;id&gt; revisado|contatado|descartado|cliente</code>.
+  Pedidos de descadastro: <code>radar optout &lt;telefone|email|cnpj|dominio&gt;</code>.
+</footer>
+</main>
+</body>
+</html>

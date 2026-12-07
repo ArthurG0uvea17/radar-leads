@@ -1,0 +1,34 @@
+# Modelo do config.local.yaml (que fica fora do git). Copie, renomeie para config.local.yaml e preencha.
+# Ele é mesclado por cima do config.yaml: só ponha aqui o que muda na sua máquina. Tudo abaixo é placeholder.
+
+# Remetente dos rascunhos (D-047). A primeira mensagem usa só o primeiro nome e a cidade; a assinatura completa
+# fica para a segunda mensagem, se a pessoa responder. O site entra no User-Agent (identificação do robô).
+remetente:
+  nome: "SEU NOME"
+  marca: "SUA MARCA"
+  email: "voce@exemplo.com"
+  site: "https://exemplo.com"
+  whatsapp: "+55 00 00000-0000"
+  cidade: "Sua Cidade"
+  assinatura_completa: "{nome} · {site} · {email}"   # aceita {nome}, {marca}, {site}, {email} e {whatsapp}
+
+fontes:
+  # D-007: o robots.txt do overpass-api.de tem "Disallow: /api/". Com true, a fonte fica desligada. Mudar para
+  # false é uma decisão sua; leia o D-007 e a política de uso do Overpass antes.
+  osm_overpass:
+    respeitar_robots_txt: true
+  # Fontes com chave no .env. Pagas ou com cota: tudo passa pelo ledger (cotas no config.yaml).
+  apify:
+    enabled: false        # Google Maps via Apify, pago por lugar (D-024)
+  foursquare:
+    enabled: false        # fora do run padrão mesmo ligado (D-023)
+  # pagespeed já vem ligado no config.yaml (grátis, com cota no ledger, D-046); sem PAGESPEED_API_KEY no .env
+  # ele só avisa e não mede nada.
+
+# Rotina diária (`radar diario`, D-050): cidades que o Agendador de Tarefas roda todo dia.
+agendamento:
+  cidades:
+    - {nome: Cidade Exemplo, uf: RJ, pais: BR}
+    # - {nome: Lisboa, pais: PT}
+  apify:
+    ligado: false         # true: até `buscas_por_dia` buscas pagas por dia, dentro do teto do dia e do mês

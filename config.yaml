@@ -1,0 +1,414 @@
+# radar-leads: configuração principal (versionada no git).
+# Dados pessoais (remetente) e overrides vão em config.local.yaml (fora do git),
+# que é mesclado por cima deste arquivo.
+
+app:
+  data_dir: data
+  db_path: data/radar.db
+  log_level: INFO
+  # Limite de negócios NOVOS gravados por run (somando todas as fontes).
+  max_novos_por_run: 300
+  # Limite de sites inspecionados por run.
+  max_inspecoes_por_run: 150
+
+# Placeholders: preencha no config.local.yaml (criado pelo `radar init`).
+remetente:
+  nome: "SEU NOME"
+  marca: "SUA MARCA"
+  email: "voce@exemplo.com"
+  site: "https://exemplo.com"
+  whatsapp: "+55 00 00000-0000"
+
+# User-Agent identificável usado em TODAS as requisições. Placeholders: {site} e {email} do remetente.
+# Padrão usa o site (evita espalhar seu e-mail para cada site inspecionado).
+http:
+  user_agent: "radar-leads/0.1 (ferramenta pessoal de prospeccao; +{site})"
+  timeout_s: 20
+  tentativas: 3
+
+busca:
+  pais: BR                     # `radar run --pais` vale por cima (D-048)
+  regiao_telefone: BR
+  # Fontes padrão fora do Brasil (D-048). O cnpj_receita nunca roda fora do Brasil, nem pedido em --fonte.
+  fontes_fora_do_br: [osm_overpass, apify]
+  cidades:
+    - nome: Rio Bonito
+      uf: RJ
+      ddd: "21"
+  categorias: [barbearia, salao_beleza, restaurante, hamburgueria, oficina_mecanica, clinica_estetica]
+
+# Mapeamento de cada categoria para cada fonte.
+# cnae: subclasses CNAE 2.3 (7 dígitos) comparadas com o CNAE fiscal principal.
+# osm: pares chave=valor do OpenStreetMap.
+# palavras: desempate quando um registro casa com mais de uma categoria.
+# gmaps: categoria do Google Maps que confirma o tipo (começo de palavra, sem acento); a mais longa que casar
+#        decide. Veio de outra busca, mas o Maps diz que é desta categoria: reclassifica (D-038).
+# termos: o que se digita na busca do Maps (Apify), no idioma do país (paises.*.idioma). Idioma sem termo: o inglês.
+#         As respostas do Apify continuam em pt-BR (fontes.apify.idioma), e por isso `gmaps` vale em qualquer país.
+categorias:
+  barbearia:
+    rotulo: Barbearia
+    cnae: ["9602501"]          # Cabeleireiros, manicure e pedicure
+    osm: ["shop=hairdresser", "shop=barber"]
+    palavras: [barbearia, barber, barbeiro, barba]
+    gmaps: [barbearia, barbeiro, barber]
+    termos: {pt: barbearia, en: barber shop, es: barbería, fr: barbier, de: Barbier}
+  salao_beleza:
+    rotulo: Salão de beleza
+    cnae: ["9602501"]
+    osm: ["shop=hairdresser", "shop=beauty"]
+    palavras: [salao, cabeleireir, beauty, beleza, studio, hair, unha, nail]
+    fallback: true
+    gmaps: [salao de beleza, cabeleireir, manicure, pedicure, nail, unha, design de sobrancelha, maquiador,
+            studio de beleza, espaco de beleza]
+    termos: {pt: salão de beleza, en: hair salon, es: peluquería, fr: salon de coiffure, de: Friseursalon}
+  restaurante:
+    rotulo: Restaurante
+    cnae: ["5611201"]          # Restaurantes e similares
+    osm: ["amenity=restaurant"]
+    palavras: [restaurante, churrascaria, pizzaria, cozinha, grill]
+    gmaps: [restaurante, churrascaria, pizzaria, petiscaria, marmitaria, self service, bistro, comida]
+    termos: {pt: restaurante, en: restaurant, es: restaurante, fr: restaurant, de: Restaurant}
+  hamburgueria:
+    rotulo: Lanchonete/hamburgueria
+    cnae: ["5611203"]          # Lanchonetes, casas de chá, de sucos e similares
+    osm: ["amenity=fast_food"]
+    palavras: [burger, hamburguer, hamburgueria, lanche, lanchonete]
+    gmaps: [hamburgueria, lanchonete, sanduicheria, restaurante fast food, fast food, lanches, hot dog]
+    termos: {pt: hamburgueria, en: burger restaurant, es: hamburguesería, fr: restaurant de hamburgers,
+             de: Burgerrestaurant}
+  oficina_mecanica:
+    rotulo: Oficina mecânica
+    cnae: ["4520001"]          # Manutenção e reparação mecânica de veículos automotores
+    osm: ["shop=car_repair"]
+    palavras: [oficina, mecanica, auto center, autocenter, motor]
+    gmaps: [oficina mecanica, oficina, mecanico, mecanica, auto center, centro automotivo, eletrica automotiva]
+    termos: {pt: oficina mecânica, en: auto repair shop, es: taller mecánico, fr: garage automobile,
+             de: Autowerkstatt}
+  clinica_estetica:
+    rotulo: Clínica de estética
+    cnae: ["9602502"]          # Estética e outros serviços de cuidados com a beleza
+    osm: ["shop=beauty"]
+    palavras: [estetica, clinica, depilacao, harmonizacao, spa, laser]
+    gmaps: [esteticista, estetica, centro de saude e beleza, spa, depilacao, harmonizacao, micropigmentacao,
+            bronzeamento]
+    termos: {pt: clínica de estética, en: beauty clinic, es: centro de estética, fr: institut de beauté,
+             de: Kosmetikstudio}
+
+# Fora do alvo (D-038): o Google Maps diz que é outra coisa, mesmo vindo da busca de uma categoria-alvo.
+# Saúde regulada (dentista, vacina, médico, fisioterapia) não é "clínica de estética".
+fora_do_alvo:
+  # categoria do Maps (começo de palavra, sem acento). Decide junto com as listas `gmaps`: a mais longa ganha.
+  categorias_maps: [odontolog, dentista, ortodont, odontopediatr, implantodont, vacina, imuniza, dermatolog,
+                    fisioterap, medic, clinica medica, consultor de saude, laboratorio, hospital, farmacia,
+                    psicolog, veterinari]
+  # quando nenhuma categoria do Maps decide (ex.: "Clínica especializada"), estas palavras no nome tiram do alvo
+  nomes: [odonto, dentist, vacina, vaccine, imuniza]
+
+fontes:
+  cnpj_receita:
+    enabled: true
+    ufs: [RJ]                  # UFs mantidas no recorte local
+    apenas_ativas: true        # situação cadastral 02
+    incluir_cnae_secundario: false
+    manter_zips: true          # decisão do Arthur (2026-12-01)
+    # Só empresas abertas a partir de uma data (D-022): "AAAA-MM-DD" ou "12 meses". null = todas.
+    # `radar run --aberta-desde` vale por cima deste valor.
+    aberta_desde: null
+  osm_overpass:
+    enabled: true
+    endpoint: "https://overpass-api.de/api/interpreter"
+    # robots.txt do overpass-api.de tem "Disallow: /api/". Com true, a fonte
+    # fica desligada se o robots bloquear. Ver docs/decisions.md (D-007).
+    respeitar_robots_txt: true
+    timeout_consulta_s: 90
+    cache_ttl_horas: 168
+    cache_municipio_ttl_horas: 720
+    pausa_entre_consultas_s: 5
+    # Servidor ocupado (429/502/503/504): até 4 tentativas, esperando 30 s, 60 s e 120 s (D-049). Cada tentativa
+    # conta como requisição na cota.
+    tentativas_ocupado: 4
+    espera_ocupado_s: 30
+    admin_levels: ["8"]        # município no Brasil
+    # Fora do Brasil (D-048): o município é procurado só dentro do país (área ISO3166-1), nestes níveis. Com mais de
+    # um lugar com o mesmo nome, vale o de nível mais local; empate = ambíguo, e a cidade precisa de
+    # busca.cidades[].osm_relation_id. paises.<XX>.admin_levels troca a lista de um país.
+    admin_levels_fora_do_br: ["4", "5", "6", "7", "8"]
+  site_inspector:
+    enabled: true              # sempre ligado
+    paginas_internas: 3
+    timeout_s: 15
+    intervalo_por_dominio_s: 2.0
+    max_bytes: 1500000
+    reinspecionar_apos_dias: 30
+  # Fase 2 (ficarão enabled: true quando implementados)
+  apify:
+    enabled: false
+    actor: "compass~crawler-google-places"   # Google Maps Scraper, pay-per-event (D-024)
+    api_base: "https://api.apify.com/v2"
+    respeitar_robots_txt: true
+    max_usd_por_execucao: 0.50     # vira maxTotalChargeUsd: teto duro cobrado pelo próprio Apify
+    aprovar_acima_usd: 0.50        # estimativa acima disso exige aprovação explícita (--aprovar)
+    max_lugares_por_busca: 10
+    eventos_start_estimados: 4     # spike: 4 eventos de start numa execução (cobrado por GB de memória)
+    # Uma busca por categoria-alvo na cidade: categorias.*.termos no idioma do país, em
+    # "<cidade>, <UF/região>, <paises.*.nome>" (ex.: "Rio Bonito, RJ, Brasil", "Lisboa, Portugal").
+    idioma: "pt-BR"                # idioma das RESPOSTAS (nomes de categoria do Maps); a busca segue o país
+    espera_max_s: 300              # passou disso, a execução é abortada
+  foursquare:
+    enabled: false
+    # D-023: fica fora do run diário e do padrão de --fonte, mesmo ligada. Só roda se pedida pelo nome
+    # (`radar run --fonte foursquare`) ou pelo spike (`radar spike foursquare`).
+    fora_do_run_padrao: true
+    endpoint: "https://places-api.foursquare.com/places/search"
+    versao_api: "2025-06-17"       # header X-Places-Api-Version (D-023)
+    respeitar_robots_txt: true
+    # Só campos Pro (tel, email e website são Pro). Campos Premium são recusados (sem faixa grátis).
+    campos: [fsq_place_id, name, categories, location, latitude, longitude, tel, email, website,
+             social_media, chains, date_closed]
+    max_resultados_por_cidade: 20
+    pausa_entre_consultas_s: 1
+  # Fase 3 (desligados por padrão)
+  google_places:
+    enabled: false
+  outscraper:
+    enabled: false
+  pagespeed:
+    # D-046 (ligado em 2026-12-04): mede no celular o site próprio no ar dos leads mais bem colocados. Alimenta
+    # a "reforma do site" e não mexe na nota. API gratuita; cada chamada passa pelo ledger (cotas.pagespeed).
+    enabled: true
+    endpoint: "https://pagespeedonline.googleapis.com/pagespeedonline/v5/runPagespeed"
+    respeitar_robots_txt: true
+    timeout_s: 120
+    topo: 30                 # quantos leads com site próprio no ar, na ordem do relatório, entram na fila
+    max_por_run: 10          # teto de chamadas por run (o ledger ainda limita por dia)
+    remedir_apos_dias: 30    # a mesma URL não é medida de novo antes disso (nem depois de erro)
+
+# Cotas: o guard aborta se (consumido + pedido) > limite * (1 - margem).
+# periodo: dia | mes | janela30d. Fonte paga sem cota aqui = bloqueada (fail-closed).
+cotas:
+  margem: 0.10
+  fontes:
+    osm_overpass:
+      - {unidade: requisicoes, periodo: dia, limite: 200}
+    site_inspector:
+      - {unidade: paginas, periodo: dia, limite: 3000}
+    apify:
+      - {unidade: usd, periodo: mes, limite: 4.00}
+    foursquare:
+      # Tabela de preços: Pro grátis de 0 a 500 chamadas; o destaque da mesma página fala em 10.000.
+      # Incerto -> vale o menor (D-023).
+      - {unidade: requisicoes, periodo: mes, limite: 500}
+    pagespeed:
+      # Cota oficial não confirmada na documentação lida (D-025): limite conservador.
+      - {unidade: requisicoes, periodo: dia, limite: 200}
+    google_places:
+      - {unidade: details, periodo: mes, limite: 900}
+    outscraper:
+      - {unidade: registros, periodo: janela30d, limite: 500}
+
+# Países (D-048). nome: como o país entra no local da busca do Apify. idioma: termos de busca (categorias.*.termos)
+# e rascunho; sem rascunho no idioma, o rascunho sai em inglês. País fora da tabela: `padrao`, com o próprio código.
+# admin_levels: troca a lista de níveis do município no OSM só para aquele país.
+paises:
+  padrao: {idioma: en}
+  BR: {nome: Brasil, idioma: pt}
+  PT: {nome: Portugal, idioma: pt}       # o rascunho em português é o do Brasil
+  ES: {nome: Spain, idioma: es}
+  FR: {nome: France, idioma: fr}
+  DE: {nome: Germany, idioma: de}
+  AT: {nome: Austria, idioma: de}
+  CH: {nome: Switzerland, idioma: de}    # país com mais de um idioma: confira o da cidade
+  BE: {nome: Belgium, idioma: fr}        # país com mais de um idioma: confira o da cidade
+  LU: {nome: Luxembourg, idioma: fr}
+  IE: {nome: Ireland, idioma: en}
+  IT: {nome: Italy, idioma: en}          # sem termos nem rascunho em italiano: inglês
+  NL: {nome: Netherlands, idioma: en}    # sem termos nem rascunho em neerlandês: inglês
+  GB: {nome: United Kingdom, idioma: en}
+  US: {nome: United States, idioma: en}
+  CA: {nome: Canada, idioma: en}         # Quebec fala francês: confira o da cidade
+  MX: {nome: Mexico, idioma: es}
+
+# Perfil de privacidade por país (D-048). AVISO DE RISCO, NÃO ACONSELHAMENTO JURÍDICO: resume regras de marketing
+# direto para lembrar o que checar antes de abordar. canais_checar: canais que o relatório marca com "checar regra
+# local antes de abordar" (email, whatsapp, telefone). O perfil sem `paises` vale para país fora de todas as listas.
+privacidade:
+  br:
+    rotulo: "Brasil · LGPD"
+    aviso: >-
+      Contato B2B com base em interesse legítimo, só com o canal público do negócio, sem insistir e com
+      opt-out em toda mensagem (responder SAIR).
+    canais_checar: []
+    paises: [BR]
+  uk:
+    rotulo: "Reino Unido · UK GDPR e PECR"
+    aviso: >-
+      E-mail e mensagem de marketing sem pedido podem ir para empresa limitada (limited company, LLP), com
+      identificação e opt-out. Para pessoa física, sole trader e partnership exigem consentimento prévio, e o
+      relatório não sabe o tipo do negócio. Ligação: conferir antes se o número está no TPS/CTPS.
+    canais_checar: [email, whatsapp, telefone]
+    paises: [GB]
+  ue:
+    rotulo: "União Europeia · GDPR e ePrivacy"
+    aviso: >-
+      E-mail e mensagem de marketing para pessoa física (inclusive empresário individual)
+      exigem consentimento prévio. Para empresas e para ligações a regra muda de país para país. Identifique-se e
+      ofereça opt-out.
+    canais_checar: [email, whatsapp, telefone]
+    paises: [AT, BE, BG, HR, CY, CZ, DK, EE, FI, FR, DE, GR, HU, IE, IT, LV, LT, LU, MT, NL, PL, PT, RO, SK, SI, ES,
+             SE]
+  us:
+    rotulo: "Estados Unidos · CAN-SPAM"
+    aviso: >-
+      No e-mail: identificação do remetente, assunto honesto, endereço postal físico e opt-out atendido em
+      até 10 dias úteis. O rascunho não traz endereço postal: acrescente antes de mandar por e-mail. Mensagem de
+      texto e ligação para celular seguem a TCPA e leis estaduais.
+    canais_checar: [whatsapp, telefone]
+    paises: [US]
+  ca:
+    rotulo: "Canadá · CASL"
+    aviso: >-
+      Mensagem eletrônica comercial (e-mail, SMS, WhatsApp) exige consentimento. O implícito, por contato
+      publicado, só vale se o próprio negócio publicou o contato sem dizer que não quer mensagens e se a mensagem tem
+      a ver com o negócio. Identificação, contato do remetente e opt-out em toda mensagem.
+    canais_checar: [email, whatsapp]
+    paises: [CA]
+  outros:
+    rotulo: "Outro país · sem perfil cadastrado"
+    aviso: "Checar a regra local de marketing direto antes de qualquer contato."
+    canais_checar: [email, whatsapp, telefone]
+
+# Rotina diária (`radar diario`, D-050), feita para o Agendador de Tarefas do Windows. As cidades ficam no
+# config.local.yaml (agendamento.cidades), no mesmo formato de busca.cidades. Plano de cotas:
+# 1. fontes grátis todo dia, cada uma com a própria cota no ledger; o cnpj_receita só no Brasil;
+# 2. Apify só com `apify.ligado: true` E fontes.apify.enabled; poucas buscas por dia, com poucos lugares, sem
+#    repetir a mesma categoria na mesma cidade antes de `refazer_apos_dias`, dentro do teto do dia (somado no ledger)
+#    e do teto do mês (cotas.apify). A rotina nunca aprova estimativa acima de fontes.apify.aprovar_acima_usd;
+# 3. relatório novo no fim. Log: uma linha por passo em `log` (vazio: <app.data_dir>/logs/diario.log).
+agendamento:
+  cidades: []
+  fontes_gratis: [cnpj_receita, osm_overpass]
+  apify:
+    ligado: false
+    buscas_por_dia: 1
+    lugares_por_busca: 10
+    refazer_apos_dias: 30
+    max_usd_por_dia: 0.10
+  gerar_relatorio: true
+
+dedupe:
+  limiar_nome: 88              # rapidfuzz token_sort_ratio (0-100)
+  limiar_nome_aplicar: 90      # casamento só por nome abaixo disso vira candidato, sem aplicar nada (D-035)
+  limiar_endereco: 70
+  telefone_compartilhado_min: 3   # >= N negócios distintos: provável contador
+  # Fontes do Google Maps (D-036, D-037): nome comparado sem a propaganda; só aplica com nome limpo >= 90 E
+  # endereço compatível. Nome alto com endereço fraco/ausente, ou um nome contido no outro: candidato.
+  fontes_mapa: [apify, google_places, outscraper]
+  limiar_nome_conjunto: 90     # token_set_ratio (um nome contém o outro) -> candidato, nunca aplica
+  # Sem nada parecido pelo nome, um CNPJ da mesma categoria-alvo na mesma rua e número vira candidato (D-043).
+  candidato_por_endereco: true
+  limiar_rua: 85               # token_set_ratio do nome da rua, sem o tipo de via; o número tem de ser igual
+  # CNAEs a mais que contam como a mesma categoria só nessa regra (D-045): só geram candidato e não mudam a
+  # categoria do CNPJ. 9602502 (estética) vale para salão e, por ser o CNAE dela, para clínica de estética.
+  cnaes_compativeis:
+    salao_beleza: ["9602502"]
+
+scoring:
+  versao: "2026.12-v2"   # v2: só-CNPJ = "site não verificado" (D-031); plataforma de agendamento (D-033)
+  pesos:
+    sem_site: 40
+    so_rede_social: 32
+    plataforma_agendamento: 28   # agenda online sem site próprio (D-033)
+    construtor_gratuito: 24
+    site_quebrado: 30
+    site_real: -20
+    construtor_dominio_proprio: 6
+    sem_ssl: 8
+    sem_mobile: 8
+    site_lento: 5
+    sem_form_contato: 3
+    whatsapp: 12
+    telefone_movel: 5
+    email: 3
+    sem_contato: -40
+    categoria_alvo: 10
+    cidade_alvo: 5
+    empresa_recente: 6
+    avaliacoes_altas_presenca_fraca: 15
+  # Multiplica o peso de "sem_site" conforme a confiança da classificação.
+  # Negócio que só o CNPJ conhece usa sempre "baixa" e aparece como "site não verificado" (D-031).
+  confianca_sem_site: {baixa: 0.6, media: 0.85, alta: 1.0}
+  limiares:
+    site_lento_ms: 3000
+    empresa_recente_dias: 365
+    avaliacao_min: 4.5
+    avaliacoes_min: 20
+
+relatorio:
+  top_n: 30
+  gerar_no_run: true
+  # MEI / empresário individual = dados pessoais: ficam no banco, marcados,
+  # mas fora do topo do relatório diário (decisão do Arthur, 2026-12-01).
+  incluir_pessoa_fisica_no_topo: false
+  # MEI/EI casado com o Maps ou o OSM entra se tiver canal público do próprio negócio (telefone do Maps, wa.me,
+  # rede social, site). Nome, CNPJ, e-mail, telefone e endereço do cadastro nunca aparecem; o nome é o do Maps
+  # ou do OSM. O filtro de nome de pessoa (D-039) vale também para eles. Ligado em 2026-12-04 (D-044).
+  mei_canal_publico: true
+  # Lead sem telefone, WhatsApp nem e-mail não entra no relatório (não há como contatar).
+  # Continua no banco e no CSV (radar export).
+  exigir_contato: true
+  # Categoria fora do alvo (ex.: dentista que veio da busca de estética, D-038): fica no banco e no CSV.
+  so_categorias_alvo: true
+
+# Possível MEI/EI pelo nome (D-039, aprovado em 2026-12-03): negócio SEM CNPJ (veio só do Maps ou do OSM) cujo
+# nome parece de pessoa física é tratado como MEI/EI e sai do relatório, como os MEI do CNPJ. É heurística.
+nome_de_pessoa:
+  omitir_sem_cnpj: true
+  # Regra 1: começa com título ("Dra. Fulana de Tal").
+  titulos: [dr, dra, doutor, doutora, prof, profa]
+  # Regra 2: nome + profissão ("Joana Cabeleireira", "Pedro Mecânico").
+  profissoes: [cabeleireira, cabeleireiro, manicure, pedicure, nail designer, lash designer, designer de sobrancelha,
+               sobrancelheira, maquiadora, maquiador, esteticista, mecanico, barbeiro, eletricista, podologa,
+               podologo, massoterapeuta, trancista, depiladora]
+  # Com qualquer destes termos o nome é de negócio, não de pessoa ("Espaço Bia Exemplo", "Fulana Lanches").
+  termos_de_negocio: [barbearia, barber, barbershop, salao, studio, estudio, espaco, clinica, centro, instituto,
+                      atelie, restaurante, lanchonete, lanches, lanche, burger, burguer, hamburgueria, pizzaria, bar,
+                      petiscos, petiscaria, churrascaria, oficina, auto, center, mecanica, beleza, estetica,
+                      odontologia, emagrecimento, beauty, hair, nails, shop, car, motos, pneus, comercio, servicos]
+
+# Lugares grandes e redes (D-021): ficam no banco e no CSV (coluna grande_ou_rede), fora do relatório.
+grandes_e_redes:
+  omitir_do_relatorio: true    # ativado em 2026-12-03, depois da conferência do Arthur
+  # Redes e franquias, comparadas como palavras inteiras do nome (sem acento e sem pontuação: "Bob's" = "bob s").
+  # Só nomes que não aparecem em negócio pequeno por acaso; termo genérico ("sobrancelhas") fica de fora.
+  redes: [McDonald's, Mc Donald's, Burger King, Bob's, Subway, Habib's, Giraffas, Spoleto, KFC, Popeyes, Pizza Hut,
+          Domino's, Outback, China in Box, Madero, Divino Fogão, Montana Grill, Coco Bambu, Applebee's,
+          Vivenda do Camarão, Johnny Rockets, Espaçolaser, Pello Menos, Emagrecentro, Onodera, Depyl Action,
+          Jacques Janine, DPaschoal]
+  # Mesmo nome (com alguma palavra distintiva) em tantos endereços diferentes no banco.
+  mesmo_nome_enderecos_min: 3
+  # Avaliações no Google Maps a partir das quais o lugar conta como grande. Em Rio Bonito o maior tem ~600.
+  avaliacoes_min: 1000
+
+# Oportunidade de venda de cada lead (D-042): um rótulo à parte, que NÃO mexe na nota.
+# site_novo: sem site, só rede social, só agenda online, construtor gratuito ou site fora do ar.
+# reforma_site: site próprio no ar com problema medido (sem HTTPS, não adaptado ao celular, lento).
+# automacao_atendimento: WhatsApp + movimento no Google Maps, sem agenda online.
+# nenhuma: nada acima foi medido (ex.: site sem problema e agenda online).
+oportunidades:
+  mostrar_no_relatorio: true    # ativado em 2026-12-03, depois da conferência do Arthur (D-042)
+  # Quando mais de uma vale, a primeira desta lista é a principal; as outras viram secundárias.
+  prioridade: [site_novo, automacao_atendimento, reforma_site]
+  reforma_site:
+    lento_ms: 3000                # tempo medido pelo inspetor até a página responder
+    # PageSpeed no celular (D-046): cada limite passado vira um problema do site. Padrão: faixas "ruim" do Google.
+    pagespeed_nota_min: 50        # nota de desempenho (0-100); abaixo disso é problema
+    pagespeed_lcp_max_ms: 4000    # LCP: tempo até o conteúdo principal aparecer
+    pagespeed_cls_max: 0.25       # CLS: quanto a página muda de lugar enquanto carrega
+    pagespeed_tbt_max_ms: 600     # TBT: tempo em que a página fica sem responder enquanto carrega
+  automacao_atendimento:
+    avaliacao_min: 4.5            # nota no Google Maps
+    avaliacoes_min: 50            # número de avaliações no Google Maps ("movimento")
+    aceitar_celular_como_whatsapp: true   # celular sem link wa.me conta (provável WhatsApp, não confirmado)
+    # Agenda online reconhecida (plataforma ou link de agendamento) enfraquece a automação: ela nunca é a
+    # principal e aparece só como secundária.

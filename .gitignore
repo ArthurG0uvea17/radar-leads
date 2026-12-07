@@ -1,0 +1,33 @@
+# Segredos: nunca versionar
+.env
+.env.*
+!.env.example
+
+# Configuração pessoal (dados do remetente, overrides)
+config.local.yaml
+
+# Dados locais: banco, cargas do CNPJ, cache, relatórios, logs
+data/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.duckdb
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Editores / SO
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store

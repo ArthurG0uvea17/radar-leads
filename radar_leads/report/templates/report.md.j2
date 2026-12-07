@@ -1,0 +1,59 @@
+# Radar de leads · {{ gerado_em }}
+
+Versão do score: `{{ cfg.scoring.versao }}` · {{ sel.leads|length }} leads neste relatório (de {{ sel.elegiveis }} que passam nos filtros) · {{ sel.candidatos }} candidatos avaliados · {{ sel.omitidos_pessoa_fisica }} MEI/empresário individual omitidos (dados pessoais{% if sel.omitidos_nome_de_pessoa %}; {{ sel.omitidos_nome_de_pessoa }} pelo nome, sem CNPJ{% endif %}) · {% if cfg.relatorio.mei_canal_publico %}{{ sel.mei_com_canal_publico }} MEI/empresário individual com canal público (só o canal do negócio) · {% endif %}{{ sel.fora_do_alvo }} fora das categorias-alvo · {{ sel.leads|selectattr("tipo_nao_verificado")|list|length }} com tipo não verificado (sem CNPJ; podem ser MEI) · {% if cfg.grandes_e_redes.omitir_do_relatorio %}{{ sel.grandes_e_redes|length }} lugares grandes ou redes · {% endif %}{{ sel.suprimidos }} na lista de opt-out · {{ sel.sem_contato }} sem telefone, WhatsApp nem e-mail (fora do relatório; seguem no CSV)
+
+> Nada é enviado automaticamente. Revise cada rascunho antes de contatar.
+>
+> Assinatura para a segunda mensagem, se responderem: {{ assinatura_segunda }}
+{% if perfis_privacidade %}
+>
+> Privacidade por país. {{ aviso_juridico }}
+{% for rotulo, aviso in perfis_privacidade %}
+> - {{ rotulo }}: {{ aviso }}
+{% endfor %}
+{% endif %}
+{% if sel.grandes_e_redes %}
+Fora do relatório por serem lugares grandes ou redes (seguem no CSV): {% for nome, motivo in sel.grandes_e_redes %}{{ nome }} ({{ motivo }}){% if not loop.last %}; {% endif %}{% endfor %}
+{% endif %}{% if remetente_placeholder %}
+> Os rascunhos usam placeholders de remetente: preencha `remetente` em `config.local.yaml`.
+{% endif %}
+
+{% for l in sel.leads %}
+## {{ loop.index }}. {{ l.nome }} · score {{ '%.0f'|format(l.score) }}
+
+- **#{{ l.id }}** · {{ l.categoria_rotulo }} · {{ l.cidade or '-' }}{% if l.regiao %}/{{ l.regiao }}{% endif %}{% if l.exterior %} · {{ l.pais }}{% endif %} · {{ l.classe_rotulo }}{% if l.confianca and l.classe_site == 'sem_site' %} (confiança {{ l.confianca }}){% endif %}{% if l.tecnologia %} · {{ l.tecnologia }}{% endif %}{% if l.abertura %} · {{ l.abertura }}{% endif %}
+
+{% if cfg.oportunidades.mostrar_no_relatorio %}- Oportunidade: **{{ l.oportunidade_rotulo }}**: {{ l.oportunidade_motivo }}{% if l.oportunidades_secundarias %} · também: {% for o in l.oportunidades_secundarias %}{{ o.rotulo }} ({{ o.motivo }}){% if not loop.last %}; {% endif %}{% endfor %}{% endif %}
+
+{% endif %}- Por que: {% for rotulo, pts in l.motivos %}{{ rotulo }} ({{ '%+.0f'|format(pts) }}){% if not loop.last %}; {% endif %}{% endfor %}
+
+{% if l.whatsapp %}- WhatsApp: {{ l.whatsapp }}{% if l.whatsapp_origem == 'celular_br' %} (celular, não confirmado){% endif %} · {{ l.whatsapp_link }}{% if 'whatsapp' in l.checar %} · ⚠ {{ checar_regra_local }}{% endif %}
+
+{% endif %}
+{% if l.telefone %}- Telefone: {{ l.telefone }}{% if 'telefone' in l.checar %} · ⚠ {{ checar_regra_local }}{% endif %}
+
+{% endif %}
+{% if l.email %}- E-mail: {{ l.email }}{% if 'email' in l.checar %} · ⚠ {{ checar_regra_local }}{% endif %}
+
+{% endif %}
+{% if l.site %}- Site: {{ l.site }}
+{% endif %}
+{% for a in l.avisos %}- ⚠ Atenção: {{ a }}
+{% endfor %}
+{% for rede, url in l.redes.items() %}- {{ rede|capitalize }}: {{ url }}
+{% endfor %}
+- Fontes: {{ l.fontes|join(', ') }}
+{% if l.exterior %}
+
+> ⚠ {{ l.privacidade_rotulo }}: {{ l.privacidade_aviso }} ({{ aviso_juridico }})
+{% endif %}
+
+Rascunho ({{ l.idioma_rotulo }}{% if l.idioma_sem_traducao %}; {{ l.idioma_sem_traducao }} ainda sem tradução{% endif %}):
+
+```text
+{{ l.rascunho }}
+```
+
+{% else %}
+Nenhum lead novo para este relatório.
+{% endfor %}
