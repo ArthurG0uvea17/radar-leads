@@ -1,0 +1,91 @@
+{% extends "base.html.j2" %}
+{% block titulo %}Leads{% endblock %}
+{% macro cabeca(campo, rotulo, classe="") -%}
+  {%- set dir = "asc" if (f.ordem == campo and f.direcao == "desc") or (f.ordem != campo and campo != "score") else "desc" -%}
+  <th class="{{ classe }}"{% if f.ordem == campo %} aria-sort="{{ 'descending' if f.direcao == 'desc' else 'ascending' }}"{% endif %}>
+    <a href="/leads?{{ f.query(ordem=campo, direcao=dir, pagina=1) }}">{{ rotulo }}{% if f.ordem == campo %} {{ "↓" if f.direcao == "desc" else "↑" }}{% endif %}</a>
+  </th>
+{%- endmacro %}
+{% block conteudo %}
+<h1>Leads <small>{{ total }} de {{ total_geral }}</small></h1>
+{% if aviso %}<p class="aviso-ok" role="status">{{ aviso }}</p>{% endif %}
+
+<form class="filtros" method="get" action="/leads" data-auto role="search">
+  <label>Nome
+    <input type="search" name="busca" value="{{ f.busca }}" placeholder="parte do nome" maxlength="100"
+      autocomplete="off" aria-label="Buscar pelo nome, sem diferenciar maiúsculas e acentos"></label>
+  <label>Cidade
+    <select name="cidade"><option value="">todas</option>
+    {% for v, r in opcoes.cidades %}<option value="{{ v }}"{% if f.cidade == v %} selected{% endif %}>{{ r }}</option>{% endfor %}
+    </select></label>
+  <label>Categoria
+    <select name="categoria"><option value="">todas</option>
+    {% for v, r in opcoes.categorias %}<option value="{{ v }}"{% if f.categoria == v %} selected{% endif %}>{{ r }}</option>{% endfor %}
+    </select></label>
+  <label title="Principal ou também">Oportunidade
+    <select name="oportunidade"><option value="">todas</option>
+    {% for v, r in opcoes.oportunidades %}<option value="{{ v }}"{% if f.oportunidade == v %} selected{% endif %}>{{ r }}</option>{% endfor %}
+    </select></label>
+  <label>Score de
+    <input type="number" name="score_min" step="any" inputmode="decimal" value="{{ '%g' | format(f.score_min) if f.score_min is not none else '' }}"></label>
+  <label>até
+    <input type="number" name="score_max" step="any" inputmode="decimal" value="{{ '%g' | format(f.score_max) if f.score_max is not none else '' }}"></label>
+  <label>Status
+    <select name="status"><option value="">todos</option>
+    {% for v, r in opcoes.status %}<option value="{{ v }}"{% if f.status == v %} selected{% endif %}>{{ r }}</option>{% endfor %}
+    </select></label>
+  <label>Canal público
+    <select name="canal">
+      <option value="">tanto faz</option>
+      <option value="sim"{% if f.canal == "sim" %} selected{% endif %}>tem</option>
+      <option value="nao"{% if f.canal == "nao" %} selected{% endif %}>não tem</option>
+    </select></label>
+  <label title="Selo de categoria que parece errada (a nota não muda)">Categoria a conferir
+    <select name="conferir">
+      <option value="">tanto faz</option>
+      <option value="sim"{% if f.conferir == "sim" %} selected{% endif %}>com selo</option>
+      <option value="nao"{% if f.conferir == "nao" %} selected{% endif %}>sem selo</option>
+    </select></label>
+  <input type="hidden" name="ordem" value="{{ f.ordem }}">
+  <input type="hidden" name="direcao" value="{{ f.direcao }}">
+  <button type="submit">Filtrar</button>
+  <a class="limpar" href="/leads">limpar</a>
+</form>
+
+{% if itens %}
+<table class="leads">
+  <thead><tr>
+    {{ cabeca("nome", "Nome") }}
+    {{ cabeca("categoria", "Categoria") }}
+    {{ cabeca("cidade", "Cidade") }}
+    {{ cabeca("score", "Score", "num") }}
+    {{ cabeca("oportunidade", "Oportunidade") }}
+    {{ cabeca("canal", "Canal público") }}
+    {{ cabeca("status", "Status") }}
+  </tr></thead>
+  <tbody>
+  {% for x in itens %}
+    <tr>
+      <td><a href="/leads/{{ x.id }}">{{ x.nome }}</a>{% if x.mei_publico %} <span class="etiqueta" title="Negócio individual: só o canal público do negócio">MEI/EI</span>{% endif %}</td>
+      <td>{{ x.categoria_rotulo }}{% if x.categoria_a_conferir %} <span class="etiqueta conferir" title="A categoria parece errada: o motivo está no detalhe. A nota não muda.">a conferir</span>{% endif %}</td>
+      <td>{{ x.cidade_rotulo }}</td>
+      <td class="num">{{ "%.0f" | format(x.score) if x.score is not none else "-" }}</td>
+      <td>{{ x.oportunidade_rotulo }}{% if x.nao_verificado %} <span class="etiqueta" title="Site sem medição: só fontes que não informam site conhecem o negócio, site ainda não inspecionado, ou site que respondeu 403 ou uma página quase vazia ao robô">{{ x.etiqueta_nao_verificado }}</span>{% endif %}
+        {%- if x.tambem_rotulos %}<br><small class="suave">também: {{ x.tambem_rotulos | join(", ") }}</small>{% endif %}</td>
+      <td>{{ x.canais | join(", ") if x.canais else "nenhum" }}</td>
+      <td><span class="status status-{{ x.status }}">{{ rotulo_status(x.status) }}</span></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% if total_paginas > 1 %}
+<nav class="paginas" aria-label="Páginas">
+  {% if atual > 1 %}<a href="/leads?{{ f.query(pagina=atual - 1) }}">← anterior</a>{% endif %}
+  <span>página {{ atual }} de {{ total_paginas }}</span>
+  {% if atual < total_paginas %}<a href="/leads?{{ f.query(pagina=atual + 1) }}">próxima →</a>{% endif %}
+</nav>
+{% endif %}
+{% else %}
+<p class="vazio">Nenhum lead com esses filtros.</p>
+{% endif %}
+{% endblock %}

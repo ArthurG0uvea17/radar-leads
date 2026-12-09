@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import os
-import re
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
@@ -11,7 +12,6 @@ import typer
 
 from radar_leads.config import PROJECT_ROOT, SECRET_KEYS, Config, load_config, load_env, secrets_presence
 from radar_leads.db import apply_migrations, connect
-from radar_leads.db.connection import transaction
 from radar_leads.db.repo import STATUS_VALIDOS, Repo
 from radar_leads.logging_setup import setup_logging
 
@@ -61,6 +61,27 @@ def _con(cfg: Config):
     con = connect(cfg.db_path)
     apply_migrations(con)
     return con
+
+
+@contextmanager
+def _uma_busca_por_vez(cfg: Config, origem: str, dry_run: bool) -> Iterator[None]:
+    """Trava de busca (D-051): o comando que grava não roda junto com o painel nem com outro comando. O dry-run só
+    lê e não trava."""
+    from radar_leads.trava import BuscaEmAndamento, Trava
+
+    if dry_run:
+        yield
+        return
+    trava = Trava(cfg.data_dir)
+    try:
+        trava.adquirir(origem)
+    except BuscaEmAndamento as e:
+        typer.echo(f"erro: {e}", err=True)
+        raise typer.Exit(1) from e
+    try:
+        yield
+    finally:
+        trava.liberar()
 
 
 # ---- init ---------------------------------------------------------------------
@@ -119,7 +140,8 @@ def run(
     opts = RunOptions(cidade=cidade, uf=uf, pais=pais, categoria=categoria, fonte=fonte, dry_run=dry_run,
                       gerar_relatorio=False if sem_relatorio else None, aberta_desde=aberta_desde)
     try:
-        res = executar(cfg, opts, out=typer.echo)
+        with _uma_busca_por_vez(cfg, "comando run", dry_run):
+            res = executar(cfg, opts, out=typer.echo)
     except ValueError as e:
         typer.echo(f"erro: {e}", err=True)
         raise typer.Exit(2) from e
@@ -160,6 +182,65 @@ def diario(
         raise typer.Exit(1)
 
 
+# ---- inspecionar-pendentes ----------------------------------------------------
+
+@app.command("inspecionar-pendentes")
+def inspecionar_pendentes_cmd(
+    limite: int = typer.Option(None, "--limite", min=1, help="Quantos neste lote (no máximo "
+                               "app.max_inspecoes_por_run)"),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Mostra a fila e a cota; sem rede, sem escrita"),
+) -> None:
+    """Inspeciona só os leads da tabela nunca inspecionados (D-052), sem descoberta nova: primeiro os que têm site
+    informado pela fonte. Respeita robots.txt, a pausa por domínio e a cota diária do site_inspector; depois refaz a
+    nota de todos com a versão atual. Sem PageSpeed, sem relatório e sem custo. Rode de novo para o próximo lote."""
+    from radar_leads.pendentes import inspecionar_pendentes
+
+    cfg = _cfg()
+    try:
+        with _uma_busca_por_vez(cfg, "comando inspecionar-pendentes", dry_run):
+            res = inspecionar_pendentes(cfg, limite=limite, dry_run=dry_run, out=typer.echo)
+    except ValueError as e:
+        typer.echo(f"erro: {e}", err=True)
+        raise typer.Exit(2) from e
+    if dry_run:
+        return
+    typer.echo(f"run #{res.run_id}: {res.inspecionados} de {res.lote} inspecionados; {res.restantes} ainda "
+               f"pendentes; {res.pontuados} notas gravadas")
+    if res.cota:
+        typer.echo("o lote parou na cota diária do site_inspector: rode de novo amanhã")
+    erros = [e for e in res.erros if e["alvo"] != "site_inspector"]
+    if erros:
+        typer.echo(f"{len(erros)} inspeção(ões) com erro; detalhes em runs.erros e data/logs/radar.log")
+
+
+# ---- painel -------------------------------------------------------------------
+
+PORTA_PAINEL = 8765
+EXTRA_PAINEL = ("fastapi", "uvicorn", "multipart")
+
+
+@app.command()
+def painel(
+    porta: int = typer.Option(PORTA_PAINEL, "--porta", min=1024, max=65535,
+                              help="Porta local. O endereço é sempre 127.0.0.1 (só este computador)"),
+    sem_navegador: bool = typer.Option(False, "--sem-navegador", help="Não abre o navegador ao iniciar"),
+) -> None:
+    """Painel web local (D-051) em http://127.0.0.1:<porta>: busca e revisão de leads sem o terminal. Só atende neste
+    computador e nunca envia mensagem: mostra rascunhos para copiar e links wa.me que você abre."""
+    import importlib.util
+
+    faltando = [m for m in EXTRA_PAINEL if importlib.util.find_spec(m) is None]
+    if faltando:
+        typer.echo(f"o painel precisa do extra [painel] (falta: {', '.join(faltando)}). Instale com:\n"
+                   r"  .\.venv\Scripts\python.exe -m pip install -e .[painel]", err=True)
+        raise typer.Exit(2)
+    from radar_leads.painel.servidor import servir
+
+    cfg = _cfg()
+    _con(cfg).close()  # cria o banco e aplica as migrações antes de servir
+    servir(cfg, porta=porta, abrir_navegador=not sem_navegador, out=typer.echo)
+
+
 # ---- recasar ------------------------------------------------------------------
 
 @app.command()
@@ -176,19 +257,20 @@ def recasar(
     from radar_leads.recasar import recasar as _recasar
 
     cfg = _cfg()
-    if not dry_run:
-        backup = cfg.db_path.with_name(f"{cfg.db_path.name}.antes-recasar-{datetime.now():%Y%m%d_%H%M%S}")
-        origem = _con(cfg)
-        destino = sqlite3.connect(str(backup))
-        origem.backup(destino)
-        destino.close()
-        origem.close()
-        typer.echo(f"backup: {backup}")
-    try:
-        rel = _recasar(cfg, RunOptions(cidade=cidade, uf=uf), fonte=fonte, dry_run=dry_run, out=typer.echo)
-    except ValueError as e:
-        typer.echo(f"erro: {e}", err=True)
-        raise typer.Exit(2) from e
+    with _uma_busca_por_vez(cfg, "comando recasar", dry_run):
+        if not dry_run:
+            backup = cfg.db_path.with_name(f"{cfg.db_path.name}.antes-recasar-{datetime.now():%Y%m%d_%H%M%S}")
+            origem = _con(cfg)
+            destino = sqlite3.connect(str(backup))
+            origem.backup(destino)
+            destino.close()
+            origem.close()
+            typer.echo(f"backup: {backup}")
+        try:
+            rel = _recasar(cfg, RunOptions(cidade=cidade, uf=uf), fonte=fonte, dry_run=dry_run, out=typer.echo)
+        except ValueError as e:
+            typer.echo(f"erro: {e}", err=True)
+            raise typer.Exit(2) from e
     from radar_leads.candidatos import ROTULO_TIPO_CNPJ
 
     typer.echo(f"{'DRY-RUN: ' if dry_run else ''}{rel['renormalizados']} nomes renormalizados no banco · "
@@ -253,7 +335,8 @@ def _decidir_candidato(cid: int, confirmar_par: bool) -> None:
 
     cfg = _cfg()
     try:
-        r = (confirmar if confirmar_par else recusar)(cfg, cid, out=typer.echo)
+        with _uma_busca_por_vez(cfg, f"comando candidatos {'confirmar' if confirmar_par else 'recusar'} {cid}", False):
+            r = (confirmar if confirmar_par else recusar)(cfg, cid, out=typer.echo)
     except CandidatoInvalido as e:
         typer.echo(f"erro: {e}", err=True)
         raise typer.Exit(2) from e
@@ -370,25 +453,10 @@ def status(
 # ---- optout -------------------------------------------------------------------
 
 def detectar_tipo_optout(valor: str, regiao: str = "BR") -> tuple[str, str]:
-    from radar_leads.normalize.address import host, normalizar_email
-    from radar_leads.normalize.phone import normalizar_telefone
+    """Mantido para quem já importa daqui; a lógica mora em `radar_leads.optout` (usada também pelo painel)."""
+    from radar_leads.optout import detectar_tipo
 
-    v = valor.strip()
-    if "@" in v:
-        e = normalizar_email(v)
-        if not e:
-            raise ValueError(f"e-mail inválido: {valor}")
-        return "email", e
-    digitos = re.sub(r"\D", "", v)
-    if len(digitos) == 14 and not v.startswith("+") and regiao == "BR":  # CNPJ só existe no Brasil (D-048)
-        return "cnpj", digitos
-    p = normalizar_telefone(v, regiao)
-    if p:
-        return "telefone", p.e164
-    h = host(v)
-    if h and "." in h:
-        return "dominio", h
-    raise ValueError(f"não reconheci '{valor}' como telefone, e-mail, CNPJ ou domínio")
+    return detectar_tipo(valor, regiao)
 
 
 @app.command()
@@ -400,34 +468,24 @@ def optout(
 ) -> None:
     """Registra pedido de descadastro (SAIR, STOP ou o que a pessoa disser, em qualquer idioma): o contato nunca
     mais aparece em relatório nem export de contato, em nenhum país (D-048)."""
+    from radar_leads.optout import detectar_tipo, registrar
     from radar_leads.paises import normalizar_pais
 
     cfg = _cfg()
     con = _con(cfg)
     try:
         regiao = normalizar_pais(pais) if pais else cfg.busca.regiao_telefone
-        tipo, norm = detectar_tipo_optout(valor, regiao)
+        tipo, norm = detectar_tipo(valor, regiao)
     except ValueError as e:
         typer.echo(f"erro: {e}", err=True)
         con.close()
         raise typer.Exit(2) from e
-    repo = Repo(con)
-    with transaction(con):
-        novo = repo.add_suppression(tipo, norm, motivo)
-        if tipo == "cnpj":
-            ids = [r[0] for r in con.execute("SELECT id FROM businesses WHERE cnpj = ?", (norm,))]
-        elif tipo in ("telefone", "email"):
-            tipos = ("telefone", "whatsapp") if tipo == "telefone" else ("email",)
-            marcadores = ",".join("?" * len(tipos))
-            sql = f"SELECT DISTINCT business_id FROM business_contacts WHERE valor = ? AND tipo IN ({marcadores})"
-            ids = [r[0] for r in con.execute(sql, (norm, *tipos))]
-        else:
-            ids = []
-        for bid in ids:
-            repo.set_status(bid, "descartado", f"opt-out ({tipo})")
-    con.close()
-    typer.echo(f"opt-out {'registrado' if novo else 'já existia'}: {tipo} {norm}"
-               + (f" · {len(ids)} lead(s) marcados como descartado" if ids else ""))
+    try:
+        reg = registrar(con, tipo, norm, motivo)
+    finally:
+        con.close()
+    typer.echo(f"opt-out {'registrado' if reg.novo else 'já existia'}: {tipo} {norm}"
+               + (f" · {len(reg.leads)} lead(s) marcados como descartado" if reg.leads else ""))
 
 
 # ---- cnpj sync ----------------------------------------------------------------
@@ -464,6 +522,30 @@ def cnpj_sync(
         typer.echo(f"AVISO: recorte parcial, faltam {len(m.partes_faltando)} partes ({', '.join(m.partes_faltando)})")
     if m.linhas_rejeitadas:
         typer.echo(f"AVISO: linhas ilegíveis que ficaram de fora (antes do filtro de UF): {m.linhas_rejeitadas}")
+
+
+@cnpj_app.command("secundarios")
+def cnpj_secundarios(
+    dry_run: bool = typer.Option(False, "--dry-run", help="Só conta; não grava"),
+) -> None:
+    """Completa os CNAEs secundários dos registros do CNPJ já gravados, pelo recorte local (sem rede, sem custo).
+    Servem só para o selo "categoria a conferir" (D-055). Faça um backup do banco antes."""
+    from radar_leads.sources.cnpj_receita.secundarios import completar_secundarios
+
+    cfg = _cfg()
+    with _uma_busca_por_vez(cfg, "comando cnpj secundarios", dry_run):
+        con = _con(cfg)
+        try:
+            r = completar_secundarios(con, cfg.data_dir, dry_run=dry_run)
+        except (FileNotFoundError, ImportError) as e:
+            typer.echo(f"erro: {e}", err=True)
+            raise typer.Exit(2) from e
+        finally:
+            con.close()
+    acao = "seriam completados" if dry_run else "completados"
+    typer.echo(f"registros do CNPJ sem o campo: {r.sem_campo} · {acao}: {r.achados} "
+               f"({r.com_secundario} com algum CNAE secundário) · fora do recorte {r.recorte or '-'}: "
+               f"{r.nao_achados}")
 
 
 # ---- spikes de fontes com chave ----------------------------------------------------

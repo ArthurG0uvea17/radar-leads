@@ -23,6 +23,12 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Painel web local (`radar painel`, D-051): só 127.0.0.1, nada é enviado
+painel = [
+  "fastapi>=0.110",
+  "uvicorn>=0.29",
+  "python-multipart>=0.0.9",
+]
 dev = [
   "pytest>=8.2",
   "pytest-cov>=5.0",
@@ -37,7 +43,7 @@ radar = "radar_leads.cli:app"
 include = ["radar_leads*"]
 
 [tool.setuptools.package-data]
-radar_leads = ["report/templates/*.j2"]
+radar_leads = ["report/templates/*.j2", "painel/templates/*.j2", "painel/static/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

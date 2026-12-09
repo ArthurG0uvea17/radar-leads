@@ -1,6 +1,6 @@
 # Radar de leads · {{ gerado_em }}
 
-Versão do score: `{{ cfg.scoring.versao }}` · {{ sel.leads|length }} leads neste relatório (de {{ sel.elegiveis }} que passam nos filtros) · {{ sel.candidatos }} candidatos avaliados · {{ sel.omitidos_pessoa_fisica }} MEI/empresário individual omitidos (dados pessoais{% if sel.omitidos_nome_de_pessoa %}; {{ sel.omitidos_nome_de_pessoa }} pelo nome, sem CNPJ{% endif %}) · {% if cfg.relatorio.mei_canal_publico %}{{ sel.mei_com_canal_publico }} MEI/empresário individual com canal público (só o canal do negócio) · {% endif %}{{ sel.fora_do_alvo }} fora das categorias-alvo · {{ sel.leads|selectattr("tipo_nao_verificado")|list|length }} com tipo não verificado (sem CNPJ; podem ser MEI) · {% if cfg.grandes_e_redes.omitir_do_relatorio %}{{ sel.grandes_e_redes|length }} lugares grandes ou redes · {% endif %}{{ sel.suprimidos }} na lista de opt-out · {{ sel.sem_contato }} sem telefone, WhatsApp nem e-mail (fora do relatório; seguem no CSV)
+Versão do score: `{{ cfg.scoring.versao }}` · {{ sel.leads|length }} leads neste relatório (de {{ sel.elegiveis }} que passam nos filtros) · {{ sel.candidatos }} candidatos avaliados · {{ sel.omitidos_pessoa_fisica }} MEI/empresário individual omitidos (dados pessoais{% if sel.omitidos_nome_de_pessoa %}; {{ sel.omitidos_nome_de_pessoa }} pelo nome, sem CNPJ{% endif %}) · {% if cfg.relatorio.mei_canal_publico %}{{ sel.mei_com_canal_publico }} MEI/empresário individual com canal público (só o canal do negócio) · {% endif %}{{ sel.fora_do_alvo }} fora das categorias-alvo · {{ sel.leads|selectattr("tipo_nao_verificado")|list|length }} com tipo não verificado (sem CNPJ; podem ser MEI) · {{ sel.leads|selectattr("nao_verificado")|list|length }} com site não verificado (sem medição do site) · {{ sel.leads|selectattr("categoria_a_conferir")|list|length }} com categoria a conferir · {% if cfg.categoria_a_conferir.ocultar %}{{ sel.categoria_a_conferir_ocultos }} com categoria a conferir ocultos · {% endif %}{% if cfg.grandes_e_redes.omitir_do_relatorio %}{{ sel.grandes_e_redes|length }} lugares grandes ou redes · {% endif %}{{ sel.suprimidos }} na lista de opt-out · {{ sel.sem_contato }} sem telefone, WhatsApp nem e-mail (fora do relatório; seguem no CSV)
 
 > Nada é enviado automaticamente. Revise cada rascunho antes de contatar.
 >
@@ -19,7 +19,7 @@ Fora do relatório por serem lugares grandes ou redes (seguem no CSV): {% for no
 {% endif %}
 
 {% for l in sel.leads %}
-## {{ loop.index }}. {{ l.nome }} · score {{ '%.0f'|format(l.score) }}
+## {{ loop.index }}. {{ l.nome }} · score {{ '%.0f'|format(l.score) }}{% if l.nao_verificado %} · {{ l.etiqueta_nao_verificado }}{% endif %}{% if l.categoria_a_conferir %} · categoria a conferir{% endif %}
 
 - **#{{ l.id }}** · {{ l.categoria_rotulo }} · {{ l.cidade or '-' }}{% if l.regiao %}/{{ l.regiao }}{% endif %}{% if l.exterior %} · {{ l.pais }}{% endif %} · {{ l.classe_rotulo }}{% if l.confianca and l.classe_site == 'sem_site' %} (confiança {{ l.confianca }}){% endif %}{% if l.tecnologia %} · {{ l.tecnologia }}{% endif %}{% if l.abertura %} · {{ l.abertura }}{% endif %}
 
@@ -33,13 +33,15 @@ Fora do relatório por serem lugares grandes ou redes (seguem no CSV): {% for no
 {% if l.telefone %}- Telefone: {{ l.telefone }}{% if 'telefone' in l.checar %} · ⚠ {{ checar_regra_local }}{% endif %}
 
 {% endif %}
-{% if l.email %}- E-mail: {{ l.email }}{% if 'email' in l.checar %} · ⚠ {{ checar_regra_local }}{% endif %}
+{% if l.email %}- E-mail: {% if l.email_dominio_inexistente %}~~{{ l.email }}~~ (domínio inexistente: o site deste domínio não existe no DNS; não use){% else %}{{ l.email }}{% if 'email' in l.checar %} · ⚠ {{ checar_regra_local }}{% endif %}{% endif %}
 
 {% endif %}
 {% if l.site %}- Site: {{ l.site }}
 {% endif %}
 {% for a in l.avisos %}- ⚠ Atenção: {{ a }}
 {% endfor %}
+{% if l.categoria_a_conferir %}- ⚠ Categoria a conferir ({{ l.categoria_rotulo }}): {{ l.categoria_motivos|join('; ') }}. A nota não muda.
+{% endif %}
 {% for rede, url in l.redes.items() %}- {{ rede|capitalize }}: {{ url }}
 {% endfor %}
 - Fontes: {{ l.fontes|join(', ') }}

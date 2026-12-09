@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -36,6 +36,7 @@ class RunOptions:
     cidade: str | None = None
     uf: str | None = None
     categoria: str | None = None
+    categorias: list[str] | None = None  # várias categorias numa busca (o painel); vale por cima de `categoria`
     fonte: str | None = None
     dry_run: bool = False
     gerar_relatorio: bool | None = None  # None = segue config
@@ -59,7 +60,8 @@ class RunResult:
 
 
 def montar_queries(cfg: Config, opts: RunOptions) -> list[tuple[SearchQuery, CidadeCfg]]:
-    categorias = [opts.categoria] if opts.categoria else list(cfg.busca.categorias)
+    categorias = (list(opts.categorias) if opts.categorias
+                  else [opts.categoria] if opts.categoria else list(cfg.busca.categorias))
     for c in categorias:
         if c not in cfg.categorias:
             raise ValueError(f"categoria desconhecida: {c} (opções: {', '.join(cfg.categorias)})")
@@ -246,6 +248,23 @@ def _aplicar_inspecao(repo: Repo, bid: int, r: InspectionResult) -> None:
         repo.update_business(bid, upd, origem)
 
 
+def repontuar(repo: Repo, cfg: Config, ids: Iterable[int], run_id: int | None) -> int:
+    """Refaz a nota com a versão atual do config. Grava só quando muda a nota, a versão ou o detalhamento (a tabela
+    scores só cresce: as notas antigas ficam para comparar). Devolve quantas gravou."""
+    n = 0
+    for bid in sorted(ids):
+        b = repo.get_business(bid)
+        if b is None:
+            continue
+        s = pontuar(sinais_de(b, repo.latest_inspection(bid), repo.source_payloads(bid)), cfg)
+        ult = repo.latest_score(bid)
+        if ult and ult["versao_config"] == s.versao and ult["score"] == s.score and ult["breakdown"] == s.breakdown:
+            continue
+        repo.add_score(bid, s, run_id)
+        n += 1
+    return n
+
+
 def executar(cfg: Config, opts: RunOptions, *, http: HttpClient | None = None,
              con: sqlite3.Connection | None = None, out: Out = print,
              fontes: Callable[[SourceContext], list[Source]] | None = None) -> RunResult:
@@ -281,6 +300,8 @@ def executar(cfg: Config, opts: RunOptions, *, http: HttpClient | None = None,
                     break
                 if not roda_no_pais(cfg, opts, src.name, q):  # D-048: o CNPJ nunca roda fora do Brasil
                     continue
+                antes = dict(st)
+                out(f"{src.name}: buscando em {q.cidade}...")
                 try:
                     for raw in src.discover(q):
                         st["lidos"] += 1
@@ -316,6 +337,8 @@ def executar(cfg: Config, opts: RunOptions, *, http: HttpClient | None = None,
                     log.exception("fonte falhou", extra={"fonte": src.name})
                     out(f"[{src.name}] falhou: {type(e).__name__}: {str(e)[:200]}")
                     res.erros.append(_erro("discover", src.name, e))
+                out(f"{src.name} em {q.cidade}: {st['lidos'] - antes['lidos']} lidos, "
+                    f"{st['novos'] - antes['novos']} novos, {st['mesclados'] - antes['mesclados']} juntados")
         n_cand = sum(st.get("candidatos", 0) for st in res.por_fonte.values())
         if n_cand:
             out(f"{n_cand} registro(s) parecido(s) com negócios do banco ficaram como candidatos para conferência, "
@@ -356,7 +379,11 @@ def executar(cfg: Config, opts: RunOptions, *, http: HttpClient | None = None,
                 n_palpites = len(refazer) - len(plataformas) - len(novos_dados)
                 if n_palpites:
                     out(f"reinspecionando {n_palpites} sites adivinhados por e-mail que a regra atual descarta")
-                for b in alvos:
+                if alvos:
+                    out(f"inspeção de sites ({cidade_n}): {len(alvos)} na fila")
+                for i, b in enumerate(alvos, 1):
+                    if i > 1 and (i - 1) % 10 == 0:
+                        out(f"  {i - 1} de {len(alvos)} sites inspecionados")
                     emails, tels = _contatos_proprios(repo, b["id"], min_comp)
                     try:
                         r = inspector.inspecionar(site_url=b.get("site_url"), emails=emails, telefones=tels,
@@ -385,17 +412,8 @@ def executar(cfg: Config, opts: RunOptions, *, http: HttpClient | None = None,
         with transaction(con):
             # contato principal de toda a cidade: regra nova (ex.: e-mail de contador, D-028) vale sem re-ingestão
             repo.recompute_primary_contacts(cfg.dedupe.telefone_compartilhado_min, ids)
-            for bid in sorted(ids):
-                b = repo.get_business(bid)
-                if b is None:
-                    continue
-                s = pontuar(sinais_de(b, repo.latest_inspection(bid), repo.source_payloads(bid)), cfg)
-                ult = repo.latest_score(bid)
-                if ult and ult["versao_config"] == s.versao and ult["score"] == s.score \
-                        and ult["breakdown"] == s.breakdown:
-                    continue
-                repo.add_score(bid, s, res.run_id)
-                res.pontuados += 1
+            res.pontuados += repontuar(repo, cfg, ids, res.run_id)
+        out(f"notas: {res.pontuados} gravadas ({len(ids)} negócios conferidos)")
 
         # 3b) PageSpeed (D-046): celular do site próprio dos leads do topo. Alimenta a reforma do site; a nota não muda
         if cfg.fonte_ligada("pagespeed"):

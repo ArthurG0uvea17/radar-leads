@@ -1,0 +1,94 @@
+{% extends "base.html.j2" %}
+{% block titulo %}Início{% endblock %}
+{% block conteudo %}
+<div class="titulo-acoes"><h1>Início</h1><a class="botao" href="/busca">Nova busca</a></div>
+
+<section class="numeros" aria-label="Resumo">
+  <a class="numero" href="/leads"><strong>{{ r.total }}</strong><span>leads na tabela</span></a>
+  <a class="numero" href="/leads?canal=sim"><strong>{{ r.com_canal }}</strong><span>com canal para abordar</span></a>
+  <div class="numero"><strong>{{ r.mei_publico }}</strong><span>MEI/EI só com o canal público</span></div>
+  <a class="numero" href="/leads?conferir=sim"><strong>{{ r.categoria_a_conferir }}</strong><span>com categoria a conferir</span></a>
+  <a class="numero" href="/candidatos"><strong>{{ r.candidatos_pendentes }}</strong><span>candidatos a duplicata para conferir</span></a>
+  <a class="numero" href="{% if r.ultima_busca %}/historico/{{ r.ultima_busca.id }}{% else %}/historico{% endif %}">
+    <strong>{% if r.ultima_busca %}#{{ r.ultima_busca.id }}{% else %}-{% endif %}</strong>
+    <span>última busca{% if r.ultima_busca %} · {{ r.ultima_busca.inicio | data_local }}{% endif %}</span>
+  </a>
+</section>
+
+<div class="colunas">
+<section>
+  <h2>Leads por cidade</h2>
+  {% if r.por_cidade %}
+  <table>
+    <thead><tr><th>Cidade</th><th class="num">Leads</th></tr></thead>
+    <tbody>
+    {% for c in r.por_cidade %}
+      <tr><td><a href="/leads?cidade={{ c.cidade | urlencode }}">{{ c.rotulo }}</a></td><td class="num">{{ c.n }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="vazio">Nenhum lead ainda.</p>{% endif %}
+</section>
+
+<section>
+  <h2>Oportunidades por tipo</h2>
+  {% if r.por_oportunidade %}
+  <table>
+    <thead><tr><th>Oportunidade</th><th class="num">Principal</th><th class="num">Também</th></tr></thead>
+    <tbody>
+    {% for o in r.por_oportunidade %}
+      <tr><td><a href="/leads?oportunidade={{ o.tipo | urlencode }}">{{ o.rotulo }}</a></td><td class="num">{{ o.n }}</td><td class="num">{{ o.tambem }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <p class="suave">O filtro de oportunidade mostra o lead quando ela é a principal ou está em "também".
+    {% if r.nao_verificado %}{{ r.nao_verificado }} lead{{ "s" if r.nao_verificado != 1 }} com o site <b>não verificado</b> (sem medição do site).{% endif %}</p>
+  {% else %}<p class="vazio">Nenhuma oportunidade medida ainda.</p>{% endif %}
+
+  <h2>Status</h2>
+  {% if r.por_status %}
+  <table>
+    <tbody>
+    {% for s in r.por_status %}
+      <tr><td><a href="/leads?status={{ s.status | urlencode }}">{{ s.rotulo }}</a></td><td class="num">{{ s.n }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}<p class="vazio">-</p>{% endif %}
+</section>
+</div>
+
+<section>
+  <h2>Cotas</h2>
+  <p class="nota">Teto = limite menos a margem de segurança. Ao chegar no teto, a fonte para sozinha.
+    <a href="/cotas">Todas as cotas e o consumo por mês</a></p>
+  <table class="cotas">
+    <thead><tr><th>Fonte</th><th>Período</th><th class="num">Consumido</th><th class="num">Teto</th><th>Uso</th><th class="num">No mês</th></tr></thead>
+    <tbody>
+    {% for c in r.cotas %}
+      <tr>
+        <td>{{ c.rotulo }}</td>
+        <td>{{ c.periodo }}</td>
+        {% if c.usd %}
+        <td class="num">US$ {{ "%.2f" | format(c.consumido) }}</td><td class="num">US$ {{ "%.2f" | format(c.teto) }}</td>
+        {% else %}
+        <td class="num">{{ "%g" | format(c.consumido) }} {{ c.unidade }}</td><td class="num">{{ "%g" | format(c.teto) }}</td>
+        {% endif %}
+        <td><meter min="0" max="{{ c.teto }}" low="{{ c.teto * 0.7 }}" high="{{ c.teto * 0.9 }}" optimum="0" value="{{ c.consumido }}">{{ c.consumido }}</meter></td>
+        <td class="num">{% if c.no_mes is none %}-{% elif c.usd %}US$ {{ "%.2f" | format(c.no_mes) }}{% else %}{{ "%g" | format(c.no_mes) }}{% endif %}</td>
+      </tr>
+    {% else %}
+      <tr><td colspan="6" class="vazio">Nenhuma cota configurada para Apify, PageSpeed ou Overpass.</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h2>Fora da tabela</h2>
+  <p class="nota">Seguem as mesmas regras do relatório. Ficam no banco, mas não aparecem no painel.</p>
+  <ul class="fora">
+  {% for rotulo, n in r.fora.items() %}<li>{{ rotulo }}: <strong>{{ n }}</strong></li>{% endfor %}
+  </ul>
+</section>
+{% endblock %}

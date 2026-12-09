@@ -1,0 +1,79 @@
+{% extends "base.html.j2" %}
+{% block titulo %}Nova busca{% endblock %}
+{% block conteudo %}
+<h1>Nova busca</h1>
+<p class="nota">Primeiro vem o plano (o dry-run: nada é gravado nem cobrado). A busca só roda depois que você conferir o
+  plano e clicar em executar. Uma busca por vez, no painel ou no comando <code>diario</code>.</p>
+
+{% if erro %}<p class="alerta" role="alert">{{ erro }}</p>{% endif %}
+{% if atual and atual.estado == "rodando" %}
+<p class="alerta" role="status">Há uma busca rodando no painel (#{{ atual.id }}, {{ atual.pedido.cidade }}).
+  <a href="/busca/andamento">Acompanhe o andamento</a>; a próxima só começa quando ela terminar.</p>
+{% elif ocupante is not none %}
+<p class="alerta" role="status">Já há uma busca rodando ({{ ocupante.origem or "outro processo" }}{% if ocupante.inicio %},
+  iniciada em {{ ocupante.inicio[8:10] }}/{{ ocupante.inicio[5:7] }} às {{ ocupante.inicio[11:16] }}{% endif %}).
+  Você pode montar o plano, mas a execução espera ela terminar.</p>
+{% elif atual %}
+<p class="suave">Última busca do painel: <a href="/busca/andamento">#{{ atual.id }} ({{ atual.pedido.cidade }})</a>.</p>
+{% endif %}
+
+<form method="post" action="/busca/plano" class="busca" id="form-busca">
+  <input type="hidden" name="{{ campo_csrf }}" value="{{ csrf_token }}">
+
+  <fieldset>
+    <legend>Onde</legend>
+    <div class="campos">
+      <label>País
+        <select name="pais" id="busca-pais">
+          {% for codigo, nome in paises %}<option value="{{ codigo }}"{% if codigo in v.pais %} selected{% endif %}>{{ nome }}</option>{% endfor %}
+        </select>
+      </label>
+      <label>Cidade
+        <input type="text" name="cidade" id="busca-cidade" list="cidades-usadas" required maxlength="80" autocomplete="off"
+               value="{{ (v.cidade or [''])[0] }}" placeholder="ex.: Cidade Exemplo">
+      </label>
+      <label>Região ou UF
+        <input type="text" name="regiao" id="busca-regiao" maxlength="40" value="{{ (v.regiao or [''])[0] }}"
+               placeholder="opcional">
+      </label>
+    </div>
+    <datalist id="cidades-usadas">
+      {% for s in sugestoes %}<option value="{{ s.cidade }}" data-regiao="{{ s.regiao }}" data-pais="{{ s.pais }}">{{ s.rotulo }}</option>{% endfor %}
+    </datalist>
+    <p class="suave">As sugestões são as cidades já usadas; escolher uma preenche a região e o país.</p>
+  </fieldset>
+
+  <fieldset>
+    <legend>Categorias</legend>
+    <div class="opcoes">
+      {% for chave, rotulo in categorias %}
+      <label><input type="checkbox" name="categorias" value="{{ chave }}"{% if chave in (v.categorias or []) %} checked{% endif %}> {{ rotulo }}</label>
+      {% endfor %}
+    </div>
+  </fieldset>
+
+  <fieldset>
+    <legend>Fontes</legend>
+    <div class="opcoes opcoes-coluna">
+      {% for f in fontes %}
+      <label{% if not f.disponivel %} class="indisponivel"{% endif %}>
+        <input type="checkbox" name="fontes" value="{{ f.nome }}"{% if f.so_brasil %} data-so-brasil{% endif %}
+               {%- if f.nome in (v.fontes or []) and f.disponivel %} checked{% endif %}{% if not f.disponivel %} disabled{% endif %}>
+        {{ f.rotulo }}
+        {% if not f.disponivel %}<span class="suave">({{ f.motivo }})</span>
+        {% elif f.nome == "apify" %}<span class="suave">desmarcado por padrão; teto de US$ {{ "%.2f" | format(teto_busca) }} por busca
+          e US$ {{ "%.2f" | format(teto_mes) }} no mês, com confirmação depois do plano</span>
+        {% elif f.so_brasil %}<span class="suave" data-aviso-so-brasil>fora do Brasil fica desmarcado</span>{% endif %}
+      </label>
+      {% endfor %}
+      {% if pagespeed_ligado %}
+      <label><input type="checkbox" name="pagespeed" value="sim"{% if "sim" in (v.pagespeed or []) %} checked{% endif %}>
+        Medir os sites no PageSpeed <span class="suave">(grátis, com cota diária; deixa a busca mais lenta)</span></label>
+      {% endif %}
+    </div>
+  </fieldset>
+
+  <div class="botoes"><button type="submit">Ver plano</button>
+    <span class="suave">O plano não grava nada e não roda nada pago.</span></div>
+</form>
+{% endblock %}

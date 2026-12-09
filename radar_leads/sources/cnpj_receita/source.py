@@ -16,6 +16,7 @@ from radar_leads.models import RawBusiness, SearchQuery, resolver_aberta_desde
 from radar_leads.normalize.address import montar_endereco, normalizar_cidade
 from radar_leads.normalize.names import remover_cpf
 from radar_leads.normalize.phone import telefone_de_partes
+from radar_leads.report.categoria import secundarios_do_texto
 from radar_leads.sources.base import CostModel, Source, register
 from radar_leads.sources.cnpj_receita.layout import NATUREZA_EMPRESARIO_INDIVIDUAL
 from radar_leads.sources.cnpj_receita.sync import recorte_mais_recente
@@ -84,6 +85,8 @@ def linha_para_raw(r: dict[str, Any], query: SearchQuery, cfg: Any) -> RawBusine
         payload_resumido={
             "nome_origem": "fantasia" if fantasia else "razao_social",
             "cnae_principal": cnae,
+            # dado público da Receita; serve só para o selo "categoria a conferir" (D-055)
+            "cnaes_secundarios": secundarios_do_texto(r.get("cnae_fiscal_secundaria")),
             "natureza_juridica": r.get("natureza_juridica"),
             "porte": r.get("porte_empresa"),
             "matriz_filial": r.get("identificador_matriz_filial"),

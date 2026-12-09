@@ -12,10 +12,11 @@ from radar_leads.config import Config
 from radar_leads.db.repo import Repo, _row
 from radar_leads.report.builder import (
     AVISO_TIPO_NAO_VERIFICADO,
+    agregadores,
     chave_de_ordem,
+    com_flag_de_email,
     privacidade_do_pais,
     site_exibido,
-    site_nao_verificado,
     suprimido,
     tipo_nao_verificado,
 )
@@ -25,12 +26,14 @@ from radar_leads.report.publico import AVISO_MEI, e_pessoa_fisica, visao_publica
 
 COLUNAS = [
     "id", "nome", "categoria", "cidade", "regiao", "pais", "tipo_pessoa", "cnpj", "score", "versao_score",
-    "status", "classe_site", "confianca", "tecnologia", "ssl", "mobile", "tempo_ms", "whatsapp",
-    "whatsapp_origem", "telefone", "email", "site", "redes", "motivos", "fontes", "suprimido", "notas",
+    "status", "classe_site", "confianca", "nao_verificado", "tecnologia", "ssl", "mobile", "tempo_ms", "whatsapp",
+    "whatsapp_origem", "telefone", "email", "email_dominio_inexistente", "site", "redes", "motivos", "fontes",
+    "suprimido", "notas",
     "data_abertura", "grande_ou_rede", "oportunidade_principal", "oportunidade_motivo",
     "oportunidades_secundarias", "aviso", "privacidade", "checar_regra_local",
 ]
-CONTATO = ("whatsapp", "telefone", "email", "site", "redes", "oportunidade_motivo", "oportunidades_secundarias")
+CONTATO = ("whatsapp", "telefone", "email", "email_dominio_inexistente", "site", "redes", "oportunidade_motivo",
+           "oportunidades_secundarias")
 
 
 def exportar_csv(con: sqlite3.Connection, cfg: Config, destino: Path) -> int:
@@ -51,6 +54,7 @@ def exportar_csv(con: sqlite3.Connection, cfg: Config, destino: Path) -> int:
         if mei:  # D-044: nome, CNPJ, e-mail, telefone, endereço e origem do cadastro nunca saem; a nota é a pública
             v = visao_publica_completa(repo, b, insp, cfg)
             b, insp, fontes, payloads = v.negocio, v.inspecao, v.fontes, v.payloads
+        b = com_flag_de_email(b, insp)  # e-mail de domínio inexistente fica fora do desempate (D-053)
         linhas.append((b, insp, fontes, payloads, sup, mei))
     linhas.sort(key=lambda x: chave_de_ordem(x[0]))  # mesmo desempate do relatório (D-032), já com a nota pública
     grandes = GrandesERedes(con, cfg)  # o motivo sai no CSV mesmo com a regra desligada no relatório (D-021)
@@ -68,12 +72,14 @@ def exportar_csv(con: sqlite3.Connection, cfg: Config, destino: Path) -> int:
                 "regiao": b.get("regiao"), "pais": b.get("pais"), "tipo_pessoa": b.get("tipo_pessoa"),
                 "cnpj": b.get("cnpj"), "score": b.get("score"), "versao_score": b.get("versao_config"),
                 "status": b.get("status"), "classe_site": insp.get("classe_site"),
-                "confianca": "baixa" if site_nao_verificado(insp, fontes) else insp.get("confianca"),
+                "confianca": "baixa" if op.fatos.nao_verificado else insp.get("confianca"),
+                "nao_verificado": "sim" if op.fatos.nao_verificado else "",  # sem medição do site (D-052)
                 "tecnologia": insp.get("tecnologia"),
                 "ssl": insp.get("ssl"), "mobile": insp.get("mobile"), "tempo_ms": insp.get("tempo_ms"),
                 "whatsapp": insp.get("whatsapp"), "whatsapp_origem": insp.get("whatsapp_origem"),
                 "telefone": b.get("telefone_e164"), "email": b.get("email"),
-                "site": site_exibido(b, insp),
+                "email_dominio_inexistente": "sim" if b.get("email_dominio_inexistente") else "",
+                "site": site_exibido(b, insp, agregadores(cfg)),
                 "redes": json.dumps(b.get("redes") or {}, ensure_ascii=False),
                 "motivos": json.dumps(b.get("breakdown") or {}, ensure_ascii=False),
                 "fontes": ",".join(fontes), "suprimido": "sim" if sup else "",

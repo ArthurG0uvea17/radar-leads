@@ -19,7 +19,7 @@ from radar_leads.pipeline import RunOptions, executar, montar_queries
 from radar_leads.quota import QuotaGuard, QuotaLedger
 from radar_leads.recasar import _categoria_da_busca
 from radar_leads.report.builder import AVISO_JURIDICO, CHECAR_REGRA_LOCAL, gerar_relatorio, selecionar
-from radar_leads.report.drafts import IDIOMAS, idioma_do_rascunho, rascunho
+from radar_leads.report.drafts import VARIANTES, _juntar, rascunho, variante_do_rascunho
 from radar_leads.report.export import exportar_csv
 from radar_leads.report.oportunidades import analisar
 from radar_leads.sources.apify_gmaps import ApifyGoogleMapsSource
@@ -165,25 +165,112 @@ def test_osm_fora_do_brasil_fica_com_o_nivel_mais_local():
 
 # ---- rascunho por idioma ----------------------------------------------------------------------------------------
 
-def test_idiomas_do_rascunho_e_queda_para_o_ingles():
-    assert {"pt", "en", "es", "fr", "de"} <= set(IDIOMAS)
-    assert IDIOMAS["es"] is None and IDIOMAS["fr"] is None and IDIOMAS["de"] is None  # estrutura pronta, sem texto
-    assert idioma_do_rascunho("pt") == "pt" and idioma_do_rascunho("en") == "en"
-    for sem_texto in ("es", "fr", "de", "it", None):
-        assert idioma_do_rascunho(sem_texto) == "en"
-    for codigo, idioma in IDIOMAS.items():
-        if idioma:
-            assert idioma.fechamento.endswith(f"{idioma.optout}."), codigo  # opt-out no fim, em todo idioma
+def test_variante_do_rascunho_por_pais_e_queda_para_o_ingles():
+    casos = {("pt", "BR"): "pt-BR", ("pt", "PT"): "pt-PT", ("en", "US"): "en-US", ("en", "CA"): "en-CA",
+             ("en", "GB"): "en-GB", ("en", "IE"): "en", ("es", "ES"): "es-ES", ("es", "MX"): "es-ES",
+             ("fr", "FR"): "en", ("de", "DE"): "en", ("fr", "CA"): "en-CA", ("it", "IT"): "en", (None, None): "en"}
+    for (idioma, pais), esperada in casos.items():
+        assert variante_do_rascunho(idioma, pais) == esperada, (idioma, pais)
+    for codigo, v in VARIANTES.items():
+        assert v.codigo == codigo and v.fechamento.endswith(f"{v.optout}."), codigo  # opt-out no fim, em todas
 
 
-def test_rascunho_sem_traducao_sai_em_ingles(cfg):
-    lead = {"id": 1, "nome": "Barbería Ejemplo", "categoria": "barbearia"}
-    a = analisar(lead, {"classe_site": "sem_site", "confianca": "alta"}, {}, cfg)
-    usado, texto = rascunho("es", lead, a, ["apify"], REM)
-    assert usado == "en" and texto.startswith("Hi, how are you? This is Fulano, from Rio Bonito.")
-    assert texto.endswith("just reply STOP.")
+def _sem_site(cfg, nome, pais):
+    lead = {"id": 1, "nome": nome, "categoria": "barbearia", "pais": pais}
+    return lead, analisar(lead, {"classe_site": "sem_site", "confianca": "alta"}, {}, cfg)
+
+
+def test_rascunho_fora_do_brasil_sem_a_cidade_do_remetente_e_no_idioma_do_pais(cfg):
+    lead, a = _sem_site(cfg, "Barbearia Exemplo Lisboa", "PT")
     usado, texto = rascunho("pt", lead, a, ["apify"], REM)
-    assert usado == "pt" and texto.endswith("é só responder SAIR.")
+    assert usado == "pt-PT"
+    assert texto == ("Olá, tudo bem? Sou o Fulano. Pesquisei Barbearia Exemplo Lisboa no Google e não encontrei um "
+                     "site. Faço sites simples, com marcações online e botão de contacto. Posso mostrar-vos uma ideia "
+                     "rápida? Se preferirem não receber mensagens minhas, basta responder SAIR.")
+
+    lead, a = _sem_site(cfg, "Barbería Ejemplo", "ES")
+    usado, texto = rascunho("es", lead, a, ["apify"], REM)
+    assert usado == "es-ES"
+    assert texto == ("Hola, ¿qué tal? Soy Fulano. Busqué Barbería Ejemplo en Google y no encontré una página web. "
+                     "Me dedico a hacer webs sencillas, con reserva de citas online y botón de contacto. ¿Puedo "
+                     "enseñarles una idea rápida? Si prefieren no recibir mensajes míos, basta con responder BAJA.")
+
+    lead, a = _sem_site(cfg, "Barber Example", "CA")
+    usado, texto = rascunho("en", lead, a, ["osm_overpass"], REM)
+    assert usado == "en-CA"
+    assert texto == ("Hi, how are you? This is Fulano. I came across Barber Example on OpenStreetMap and couldn't "
+                     "find a website. I build simple websites, with online booking. Could I show you a quick idea? "
+                     "If you'd rather not get messages from me, just reply STOP.")
+    lead, a = _sem_site(cfg, "Barber Example", "GB")
+    assert rascunho("en", lead, a, ["apify"], REM)[1].startswith("Hi, hope you're well. This is Fulano. I looked up")
+    lead, a = _sem_site(cfg, "Barber Example", "US")
+    assert rascunho("en", lead, a, ["apify"], REM)[0] == "en-US"
+
+    lead, a = _sem_site(cfg, "Barbier Exemple", "FR")  # francês ainda sem texto: inglês, sem a cidade do remetente
+    usado, texto = rascunho("fr", lead, a, ["apify"], REM)
+    assert usado == "en" and texto.startswith("Hi, how are you? This is Fulano. I looked up Barbier Exemple")
+
+    lead, a = _sem_site(cfg, "Barbearia Exemplo Rio", "BR")  # no Brasil, a cidade do remetente continua
+    usado, texto = rascunho("pt", lead, a, ["apify"], REM)
+    assert usado == "pt-BR" and texto.startswith("Oi, tudo bem? Aqui é o Fulano, de Rio Bonito. Pesquisei")
+    assert texto.endswith("é só responder SAIR.")
+
+
+def test_localidade_do_remetente_no_exterior_vem_da_config_e_pode_ficar_vazia(cfg):
+    com_exterior = RemetenteCfg(nome="Fulano", cidade="Rio Bonito", cidade_exterior="Niterói")
+    lead, a = _sem_site(cfg, "Barbearia Exemplo Lisboa", "PT")
+    assert rascunho("pt", lead, a, [], com_exterior)[1].startswith("Olá, tudo bem? Sou o Fulano, de Niterói. ")
+    lead, a = _sem_site(cfg, "Barber Example", "CA")
+    assert rascunho("en", lead, a, [], com_exterior)[1].startswith("Hi, how are you? This is Fulano, from Niterói. ")
+    lead, a = _sem_site(cfg, "Barbearia Exemplo Rio", "BR")
+    assert "de Rio Bonito." in rascunho("pt", lead, a, [], com_exterior)[1]
+    # remetente de Portugal: a cidade entra nos rascunhos de Portugal e some nos do Brasil
+    portugues = RemetenteCfg(nome="Fulano", cidade="Porto", pais="PT")
+    lead, a = _sem_site(cfg, "Barbearia Exemplo Lisboa", "PT")
+    assert rascunho("pt", lead, a, [], portugues)[1].startswith("Olá, tudo bem? Sou o Fulano, de Porto. ")
+    lead, a = _sem_site(cfg, "Barbearia Exemplo Rio", "BR")
+    assert rascunho("pt", lead, a, [], portugues)[1].startswith("Oi, tudo bem? Aqui é o Fulano. ")
+
+
+def test_todas_as_variantes_seguem_as_regras_do_rascunho(cfg):
+    """Um fato medido no máximo, opt-out no fim, WhatsApp só com link wa.me, nada de chave sem preencher."""
+    cenarios = [
+        {"classe_site": "sem_site", "confianca": "alta"},
+        {"classe_site": "so_rede_social", "confianca": "alta",
+         "redes": {"facebook": "https://facebook.com/x", "instagram": "https://instagram.com/x"}},
+        {"classe_site": "site_quebrado", "confianca": "alta", "url_testada": "https://exemplo-quebrado.test",
+         "erro": "dns"},
+        {"classe_site": "site_quebrado", "confianca": "baixa", "url_testada": "https://exemplo-403.test",
+         "http_status": 403},
+        {"classe_site": "construtor_gratuito", "confianca": "alta", "url_testada": "https://x.wixsite.com/exemplo"},
+        {"classe_site": "site_real", "confianca": "alta", "url_testada": "https://exemplo.test", "ssl": 0,
+         "mobile": 1, "tempo_ms": 900},
+        {"classe_site": "site_real", "confianca": "alta", "url_testada": "https://exemplo.test", "ssl": 1,
+         "mobile": 1, "tempo_ms": 900, "whatsapp": "+351910000003", "whatsapp_origem": "wa_me", "form_contato": 0},
+    ]
+    for codigo, v in VARIANTES.items():
+        for insp in cenarios:
+            for cat in ("barbearia", "restaurante", "oficina_mecanica", None):
+                lead = {"id": 1, "nome": "Negócio Exemplo", "categoria": cat, "pais": "PT",
+                        "telefone_e164": "+351910000002"}
+                a = analisar(lead, insp, {}, cfg)
+                from radar_leads.report.drafts import montar_rascunho
+
+                t = montar_rascunho(v, lead, a, ["apify"], REM)
+                assert t.endswith(f"{v.optout}."), (codigo, insp, t)
+                assert "{" not in t and "}" not in t and "Rio Bonito" not in t, (codigo, t)
+                if insp.get("whatsapp_origem") != "wa_me":
+                    assert "WhatsApp" not in t, (codigo, insp, t)
+                assert "exemplo-403" not in t  # 403: nada sobre o site
+                if insp.get("erro") == "dns":
+                    assert "exemplo-quebrado.test" in t, (codigo, t)
+
+
+def test_espanhol_troca_y_por_e_antes_de_som_de_i():
+    assert _juntar(["Facebook", "Instagram"], "y") == "Facebook e Instagram"
+    assert _juntar(["Instagram", "Facebook"], "y") == "Instagram y Facebook"
+    assert _juntar(["Facebook", "hielo"], "y") == "Facebook y hielo"
+    assert _juntar(["Facebook", "Instagram"], "and") == "Facebook and Instagram"
 
 
 # ---- privacidade por país ---------------------------------------------------------------------------------------
@@ -224,10 +311,11 @@ def test_relatorio_mostra_aviso_do_pais_e_marca_os_canais(con, cfg, tmp_path):
     sel = selecionar(con, cfg)
     por_id = {lead["id"]: lead for lead in sel.leads}
     assert set(por_id) == {pt, es, br}
-    assert por_id[pt]["privacidade"] == "ue" and por_id[pt]["idioma"] == "pt"
+    assert por_id[pt]["privacidade"] == "ue" and por_id[pt]["idioma"] == "pt-PT"
     assert por_id[pt]["checar"] == ["email", "whatsapp", "telefone"]
     assert not por_id[pt]["tipo_nao_verificado"] and not por_id[pt]["avisos"]  # sem CNPJ fora do Brasil: sem aviso
-    assert por_id[es]["idioma"] == "en" and por_id[es]["idioma_sem_traducao"] == "espanhol"
+    assert por_id[es]["idioma"] == "es-ES" and por_id[es]["idioma_sem_traducao"] is None
+    assert por_id[br]["idioma"] == "pt-BR"
     assert por_id[br]["privacidade"] == "br" and por_id[br]["checar"] == []
 
     html, md, _ = gerar_relatorio(con, cfg, agora=datetime(2026, 12, 4, 9, 0))
@@ -237,7 +325,8 @@ def test_relatorio_mostra_aviso_do_pais_e_marca_os_canais(con, cfg, tmp_path):
     assert f"- E-mail: ola@barbearia-exemplo.pt · ⚠ {CHECAR_REGRA_LOCAL}\n" in texto_md
     assert f"- Telefone: +351 910 000 001 · ⚠ {CHECAR_REGRA_LOCAL}\n" in texto_md
     assert "- Telefone: (21) 2000-0002\n" in texto_md  # Brasil: nenhum canal marcado
-    assert "Rascunho (inglês; espanhol ainda sem tradução):" in texto_md
+    assert "Rascunho (espanhol da Espanha):" in texto_md and "Rascunho (português de Portugal):" in texto_md
+    assert "Rascunho (português do Brasil):" in texto_md
     texto_html = html.read_text(encoding="utf-8")
     assert texto_html.count(f'<span class="checar">{CHECAR_REGRA_LOCAL}</span>') == 3  # PT: e-mail, tel.; ES: tel.
 

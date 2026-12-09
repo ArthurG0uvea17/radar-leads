@@ -1,0 +1,52 @@
+{% extends "base.html.j2" %}
+{% block titulo %}Andamento da busca{% endblock %}
+{% block conteudo %}
+<p class="voltar"><a href="/busca">← Nova busca</a></p>
+{% if not b %}
+<h1>Andamento da busca</h1>
+<p class="vazio">Nenhuma busca rodou neste painel desde que ele foi aberto. <a href="/busca">Fazer uma Nova busca</a>.</p>
+{% else %}
+<h1>Busca #{{ b.id }} <small>{{ b.pedido.cidade }}{% if b.pedido.regiao %}, {{ b.pedido.regiao }}{% endif %} ({{ b.pedido.pais }})</small></h1>
+
+<div id="andamento" data-url="/busca/andamento.json" data-estado="{{ b.estado }}" data-linhas="{{ dados.total_linhas }}">
+  <p class="estado estado-{{ b.estado }}" role="status" id="andamento-estado">
+    {% if b.estado == "rodando" %}Rodando desde {{ b.inicio.strftime("%H:%M:%S") }}. Esta página se atualiza sozinha.
+    {% elif b.estado == "concluida" %}Concluída às {{ b.fim.strftime("%H:%M:%S") }}.
+    {% else %}Falhou às {{ b.fim.strftime("%H:%M:%S") if b.fim else "-" }}: {{ b.erro }}{% endif %}
+  </p>
+
+  {% if b.resultado %}
+  {% set r = b.resultado %}
+  <section class="numeros" aria-label="Resultado">
+    <a class="numero" href="/leads?cidade={{ b.pedido.cidade | urlencode }}"><strong>{{ r.novos }}</strong><span>novos</span></a>
+    <div class="numero"><strong>{{ r.juntados }}</strong><span>juntados a negócios que já existiam</span></div>
+    <div class="numero"><strong>{{ r.erros }}</strong><span>erros</span></div>
+    <div class="numero"><strong>{{ r.inspecionados }}</strong><span>sites inspecionados</span></div>
+  </section>
+  <section class="cartao">
+    <table>
+      <thead><tr><th>Fonte</th><th class="num">Lidos</th><th class="num">Novos</th><th class="num">Juntados</th></tr></thead>
+      <tbody>
+      {% for nome, st in r.por_fonte.items() %}
+        <tr><td>{{ nome }}</td><td class="num">{{ st.lidos }}</td><td class="num">{{ st.novos }}</td><td class="num">{{ st.juntados }}</td></tr>
+      {% else %}
+        <tr><td colspan="4" class="vazio">Nenhuma fonte rodou.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <p class="suave">Notas gravadas: {{ r.notas }}{% if r.pagespeed %} · PageSpeed: {{ r.pagespeed }} sites{% endif %}{% if r.candidatos %} · {{ r.candidatos }} candidatos a casamento para revisar (nenhum é aplicado sozinho){% endif %}{% if r.run_id %} · run #{{ r.run_id }}{% endif %}</p>
+    {% if r.erros_lista %}
+    <h2>Erros</h2>
+    <ul class="erros">{% for e in r.erros_lista %}<li><b>{{ e.etapa }}</b> {{ e.alvo }}: {{ e.tipo }}{% if e.msg %} ({{ e.msg }}){% endif %}</li>{% endfor %}</ul>
+    {% if r.erros > r.erros_lista | length %}<p class="suave">e mais {{ r.erros - r.erros_lista | length }} no log.</p>{% endif %}
+    {% endif %}
+    <p><a class="botao" href="/leads?cidade={{ b.pedido.cidade | urlencode }}">Ver os leads de {{ b.pedido.cidade }}</a></p>
+  </section>
+  {% endif %}
+
+  <h2>Progresso</h2>
+  <pre class="log" id="andamento-log" aria-live="polite">{% for linha in dados.linhas %}{{ linha }}
+{% endfor %}</pre>
+</div>
+{% endif %}
+{% endblock %}

@@ -5,7 +5,15 @@ import pytest
 
 from radar_leads.config import CotasCfg
 from radar_leads.http import HttpClient
-from radar_leads.inspection.classify import Evidencia, classificar, pagina_estacionada, rede_do_host
+from radar_leads.inspection.classify import (
+    CAUSAS_NAO_VERIFICADAS,
+    Evidencia,
+    agregador_do_host,
+    causa_quebra,
+    classificar,
+    pagina_estacionada,
+    rede_do_host,
+)
 from radar_leads.inspection.crawler import SiteInspector
 from radar_leads.inspection.extractors import extrair, rede_de_url
 from radar_leads.inspection.tech import construtor_por_host, detectar
@@ -107,12 +115,16 @@ def test_detectar(fixtures_dir):
         (Evidencia(url="https://x.wixsite.com/a", status=200, texto_len=500, html_len=9000,
                    construtor_gratuito=True), "construtor_gratuito", "alta"),
         (Evidencia(url="https://a.com/", status=200, texto_len=500, html_len=9000), "site_real", "alta"),
-        (Evidencia(url="https://a.com/", status=500), "site_quebrado", "alta"),
+        # site quebrado: a confiança segue a causa (D-052)
         (Evidencia(url="https://a.com/", erro="dns"), "site_quebrado", "alta"),
-        (Evidencia(url="https://a.com/", erro="timeout"), "site_quebrado", "alta"),
+        (Evidencia(url="https://a.com/", erro="ssl"), "site_quebrado", "alta"),
         (Evidencia(url="https://a.com/", status=200, texto_len=40, html_len=300, estacionado=True),
          "site_quebrado", "alta"),
-        (Evidencia(url="https://a.com/", status=200, texto_len=5, html_len=100), "site_quebrado", "alta"),
+        (Evidencia(url="https://a.com/", status=404), "site_quebrado", "media"),
+        (Evidencia(url="https://a.com/", status=500), "site_quebrado", "media"),
+        (Evidencia(url="https://a.com/", erro="timeout"), "site_quebrado", "media"),
+        (Evidencia(url="https://a.com/", status=403), "site_quebrado", "baixa"),
+        (Evidencia(url="https://a.com/", status=200, texto_len=5, html_len=100), "site_quebrado", "baixa"),
         (Evidencia(url="https://a.com/", origem_url="dominio_email", erro="dns"), "sem_site", "media"),
         (Evidencia(url="https://a.com/", origem_url="dominio_email", erro="dns", tem_redes=True),
          "so_rede_social", "media"),
@@ -158,6 +170,9 @@ def web(fixtures_dir):
         "fora.com.br": {"/": (500, "erro")},
         "privado.com.br": {"/robots.txt": (200, "User-agent: *\nDisallow: /"), "/": (200, "x")},
         "semssl.com.br": {"/": (200, _html(fixtures_dir, "wordpress_antigo.html"))},
+        "bloqueado.com.br": {"/": (403, "Forbidden")},
+        "vazio.com.br": {"/": (200, '<html><body><div id="root"></div></body></html>')},
+        "app.foursquare.com": {"/v/exemplo/1": (200, "<html><body></body></html>")},
     }
     log: list[str] = []
     n_ssl = [0]
@@ -176,6 +191,12 @@ def web(fixtures_dir):
             if n_ssl[0] == 1:  # 1ª conexão (cliente com verificação) falha no certificado
                 raise httpx.ConnectError("[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed")
             return httpx.Response(404 if p == "/robots.txt" else 200, text=_html(fixtures_dir, "wix.html"))
+        if h == "curto.com.br" and p == "/":  # endereço curto que leva ao Foursquare
+            return httpx.Response(301, headers={"location": "https://app.foursquare.com/v/exemplo/1"})
+        if h == "pedidos.com.br" and p == "/":  # leva a uma página de delivery que nega o robô
+            return httpx.Response(301, headers={"location": "https://www.just-eat.es/restaurante-exemplo"})
+        if h == "www.just-eat.es" and p != "/robots.txt":
+            return httpx.Response(403, text="Forbidden")
         site = sites.get(h, {})
         if p == "/robots.txt" and p not in site:
             return httpx.Response(404)
@@ -316,3 +337,64 @@ def test_crawler_para_quando_cota_de_paginas_acaba(web, con, clock):
     # limite 3 -> teto 2.7: home (1) + 1 interna (2); a 2ª interna estouraria
     r = _insp(http, con, clock, limite=3).inspecionar(site_url="https://navalhadeouro.com.br/")
     assert r.paginas == 2 and r.classe_site == "site_real"
+
+
+# ---- site quebrado: causa e agregadores (D-052) ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize(("status", "erro", "causa"), [
+    (None, "dns", "dns"), (None, "ssl", "ssl"), (200, "estacionado", "estacionado"),
+    (404, None, "nao_encontrada"), (410, None, "nao_encontrada"), (500, None, "erro_http"),
+    (None, "timeout", "sem_resposta"), (None, "conexao", "sem_resposta"),
+    (403, None, "bloqueio"), (429, None, "bloqueio"), (200, "pagina_vazia", "pagina_vazia"),
+    (200, None, "pagina_vazia"),  # inspeção antiga, sem a causa gravada: na dúvida, não verificado
+])
+def test_causa_do_site_quebrado(status, erro, causa):
+    assert causa_quebra(status, erro) == causa
+    assert (causa in CAUSAS_NAO_VERIFICADAS) is (causa in ("bloqueio", "pagina_vazia"))
+
+
+def test_crawler_grava_a_causa_e_a_confianca_do_site_quebrado(web):
+    http, _ = web
+    r403 = _insp(http).inspecionar(site_url="https://bloqueado.com.br/")
+    assert (r403.classe_site, r403.confianca, r403.http_status) == ("site_quebrado", "baixa", 403)
+    vazio = _insp(http).inspecionar(site_url="https://vazio.com.br/")
+    assert (vazio.classe_site, vazio.confianca, vazio.erro) == ("site_quebrado", "baixa", "pagina_vazia")
+    parado = _insp(http).inspecionar(site_url="https://pizzariabella.com.br/")
+    assert (parado.classe_site, parado.confianca, parado.erro) == ("site_quebrado", "alta", "estacionado")
+    dns = _insp(http).inspecionar(site_url="https://naoexiste.com.br/")
+    assert (dns.classe_site, dns.confianca, dns.erro) == ("site_quebrado", "alta", "dns")
+    r404 = _insp(http).inspecionar(site_url="https://sumiu.com.br/")
+    assert (r404.classe_site, r404.confianca, r404.http_status) == ("site_quebrado", "media", 404)
+
+
+@pytest.mark.parametrize(("url", "agregador"), [
+    ("https://4sq.com/AbCd", True), ("https://app.foursquare.com/v/exemplo/1", True),
+    ("https://www.tripadvisor.pt/Restaurant_Review-exemplo", True), ("https://pt.tripadvisor.com/x", True),
+    ("https://www.tripadvisor.com.br/x", True), ("https://www.yelp.ca/biz/exemplo", True),
+    ("https://www.google.com/maps/place/exemplo", True), ("https://www.google.pt/maps?cid=1", True),
+    ("https://maps.app.goo.gl/AbCd", True), ("https://goo.gl/maps/AbCd", True), ("https://exemplo.pai.pt/", True),
+    ("https://www.google.com/search?q=exemplo", False), ("https://goo.gl/AbCd", False),
+    ("https://meutripadvisor.com.br/", False), ("https://barbearia-exemplo.pt/", False), (None, False),
+])
+def test_agregadores_da_lista_do_config(cfg, url, agregador):
+    assert bool(agregador_do_host(url, cfg.fonte("site_inspector")["agregadores"])) is agregador
+
+
+def test_agregador_no_lugar_do_site_nao_e_visitado_nem_conta_como_site(web, cfg):
+    http, log = web
+    si = SiteInspector(http, {"paginas_internas": 3, "intervalo_por_dominio_s": 0,
+                              "agregadores": cfg.fonte("site_inspector")["agregadores"]}, guard=None)
+    r = si.inspecionar(site_url="https://4sq.com/AbCd", fontes={"osm_overpass"})
+    assert (r.classe_site, r.url_testada, r.paginas) == ("sem_site", None, 0) and not log
+    rs = si.inspecionar(site_url="https://www.tripadvisor.pt/x", redes={"facebook": "https://facebook.com/exemplo"})
+    assert rs.classe_site == "so_rede_social" and not log
+    # o endereço leva a um agregador: não é site do negócio, nem "site quebrado"
+    red = si.inspecionar(site_url="https://curto.com.br/", fontes={"osm_overpass"})
+    assert red.classe_site == "sem_site" and red.url_testada == "https://curto.com.br/"
+    assert (red.url_final or "").startswith("https://app.foursquare.com/")
+    # ... mesmo quando o agregador nega o robô (403): não é "site quebrado"
+    neg = si.inspecionar(site_url="https://pedidos.com.br/", fontes={"osm_overpass"})
+    assert neg.classe_site == "sem_site" and neg.http_status == 403
+    # sem a lista, o mesmo endereço vira "site quebrado" (a página do Foursquare chega vazia ao robô)
+    assert _insp(http).inspecionar(site_url="https://curto.com.br/").classe_site == "site_quebrado"

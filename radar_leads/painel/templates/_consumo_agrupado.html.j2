@@ -1,0 +1,18 @@
+<table class="grupos">
+  <thead><tr><th>Último registro</th>{% if not so_uma_busca %}<th>Busca</th>{% endif %}<th>Fonte</th><th class="num">Consumo</th><th class="num">Registros</th><th class="num">Custo estimado</th><th>Notas</th></tr></thead>
+  <tbody>
+  {% for g in grupos %}
+    <tr>
+      <td class="num">{{ g.quando }}{% if g.desde %}<br><span class="suave">desde {{ g.desde }}</span>{% endif %}</td>
+      {% if not so_uma_busca %}
+      <td>{% if g.run_id %}<a href="/historico/{{ g.run_id }}">#{{ g.run_id }}</a>{% if g.busca %} · {{ g.busca.origem }}{% if g.busca.local %}<br><span class="suave">{{ g.busca.local }}</span>{% endif %}{% endif %}{% else %}<span class="suave">fora de uma busca</span>{% endif %}</td>
+      {% endif %}
+      <td>{{ g.rotulo }}</td>
+      <td class="num">{{ g.texto }}</td>
+      <td class="num">{{ g.registros }}</td>
+      <td class="num">{% if g.custo_estimado %}US$ {{ "%.4f" | format(g.custo_estimado) }}{% else %}-{% endif %}</td>
+      <td class="mensagem">{% for n in g.notas %}<span class="consumo">{{ n }}</span>{% else %}<span class="suave">-</span>{% endfor %}{% if g.mais_notas %}<span class="suave">e mais {{ g.mais_notas }}</span>{% endif %}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>

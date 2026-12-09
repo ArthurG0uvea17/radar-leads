@@ -31,6 +31,7 @@ from radar_leads.normalize.address import normalizar_cidade
 from radar_leads.paises import FONTES_SO_NO_BRASIL, normalizar_pais
 from radar_leads.pipeline import RunOptions, _abrir_db, executar
 from radar_leads.quota import QuotaLedger
+from radar_leads.trava import BuscaEmAndamento, Trava
 
 Out = Callable[[str], None]
 
@@ -53,7 +54,8 @@ def _rotulo(c: CidadeCfg) -> str:
 def apify_ja_buscou(con: sqlite3.Connection, cfg: Config, cidade: CidadeCfg, categoria: str,
                     desde: datetime) -> bool:
     """O Apify já buscou esta categoria nesta cidade desde `desde`? Um run conta quando o Apify estava ativo nele,
-    tenha dado certo ou não, e não era dry-run. Run sem --cidade usou `busca.cidades`; sem --categoria, todas."""
+    tenha dado certo ou não, e não era dry-run. Run sem --cidade usou `busca.cidades`; sem --categoria (nem a lista
+    `categorias` do painel), todas."""
     alvo_cidade, alvo_pais = normalizar_cidade(cidade.nome), normalizar_pais(cidade.pais)
     padrao = {(normalizar_cidade(c.nome), normalizar_pais(c.pais)) for c in cfg.busca.cidades}
     rows = con.execute("SELECT parametros, resultado FROM runs WHERE inicio >= ?",
@@ -63,7 +65,8 @@ def apify_ja_buscou(con: sqlite3.Connection, cfg: Config, cidade: CidadeCfg, cat
         r: dict[str, Any] = json.loads(resultado or "{}")
         if p.get("dry_run") or "apify" not in (r.get("por_fonte") or {}):
             continue
-        if p.get("categoria") not in (None, categoria):
+        cats = p.get("categorias") or ([p["categoria"]] if p.get("categoria") else None)  # painel: várias
+        if cats is not None and categoria not in cats:
             continue
         try:
             pais = normalizar_pais(p.get("pais"), cfg.busca.pais)
@@ -131,9 +134,18 @@ def rodar_diario(cfg: Config, *, dry_run: bool = False, out: Out = print, agora:
     agora = agora or datetime.now(UTC)
     log = _Log(cfg, out, gravar=not dry_run)
     res = ResumoDiario()
+    trava = None
+    if not dry_run:  # uma busca por vez, entre o painel e os comandos (D-051)
+        trava = Trava(cfg.data_dir)
+        try:
+            trava.adquirir("comando diario")
+        except BuscaEmAndamento as e:
+            log(f"rotina diária não rodou: {e}")
+            res.falhas.append(str(e))
+            return res
     proprio_con = con is None
-    con = con or _abrir_db(cfg)
     try:
+        con = con or _abrir_db(cfg)
         log(f"rotina diária{' (DRY-RUN: nada é gravado nem cobrado)' if dry_run else ''}: "
             f"{len(ag.cidades)} cidade(s). Nada é enviado a ninguém.")
 
@@ -183,8 +195,10 @@ def rodar_diario(cfg: Config, *, dry_run: bool = False, out: Out = print, agora:
             f"{len(res.avisos)} aviso(s), {len(res.falhas)} falha(s)")
         return res
     finally:
-        if proprio_con:
+        if proprio_con and con is not None:
             con.close()
+        if trava is not None:
+            trava.liberar()
 
 
 def _rodar(log: _Log, res: ResumoDiario, executar_fn: Callable[..., Any], cfg: Config, con: sqlite3.Connection,

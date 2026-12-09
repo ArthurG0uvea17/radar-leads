@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="csrf" content="{{ csrf_token }}">
+<title>{% block titulo %}radar-leads{% endblock %} · painel local</title>
+<link rel="stylesheet" href="/static/painel.css">
+<script src="/static/painel.js" defer></script>
+</head>
+<body>
+<header class="topo">
+  <a class="marca" href="/">radar-leads</a>
+  <nav aria-label="Seções">
+    <a href="/"{% if pagina == "inicio" %} aria-current="page"{% endif %}>Início</a>
+    <a href="/leads"{% if pagina == "leads" %} aria-current="page"{% endif %}>Leads</a>
+    <a href="/busca"{% if pagina == "busca" %} aria-current="page"{% endif %}>Nova busca</a>
+    <a href="/candidatos"{% if pagina == "candidatos" %} aria-current="page"{% endif %}>Candidatos</a>
+    <a href="/historico"{% if pagina == "historico" %} aria-current="page"{% endif %}>Histórico</a>
+    <a href="/cotas"{% if pagina == "cotas" %} aria-current="page"{% endif %}>Cotas</a>
+  </nav>
+  <span class="selo" title="O painel só atende neste computador e não envia nenhuma mensagem">local · nada é enviado</span>
+</header>
+<main>
+{% block conteudo %}{% endblock %}
+</main>
+<footer>Painel só neste computador (127.0.0.1). Ele mostra rascunhos para copiar e links que você abre; quem envia é você.</footer>
+</body>
+</html>

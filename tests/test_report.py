@@ -28,7 +28,7 @@ def test_rascunho_pt_tem_remetente_origem_e_optout(cfg):
     t = _rasc(cfg, {"nome": "Barbearia do Zé", "categoria": "barbearia"}, {"classe_site": "sem_site"},
               ["osm_overpass"])
     assert t == ("Oi, tudo bem? Aqui é o Fulano, de Rio Bonito. Achei Barbearia do Zé no OpenStreetMap e não "
-                 "encontrei um site. Eu faço sites simples, com agendamento online e botão de WhatsApp. "
+                 "encontrei um site. Eu faço sites simples, com agendamento online e botão de contato. "
                  "Posso te mostrar uma ideia rápida? Se preferir não receber mensagens minhas, é só responder SAIR.")
 
 
@@ -38,12 +38,19 @@ def test_rascunho_pt_por_classe(cfg):
     assert "e vi que vocês não têm site, só o Instagram." in _rasc(cfg, lead, so_insta)
     gratuito = {"classe_site": "construtor_gratuito", "url_testada": "https://x.wixsite.com/r"}
     assert "e vi que o site está num endereço gratuito (x.wixsite.com)." in _rasc(cfg, lead, gratuito)
-    quebrado = {"classe_site": "site_quebrado", "url_testada": "https://x.com.br/"}
+    quebrado = {"classe_site": "site_quebrado", "url_testada": "https://x.com.br/", "erro": "dns"}
     t = _rasc(cfg, lead, quebrado, ["cnpj_receita"])
-    assert "Achei X no cadastro público de CNPJ e tentei abrir o site x.com.br, mas ele não abriu." in t
+    assert "Achei X no cadastro público de CNPJ e vi que o endereço do site que encontrei não abre (x.com.br)." in t
+    # 403 ou página quase vazia: o robô não viu o site; o rascunho não afirma nada sobre ele (D-052)
+    for bloqueado in ({"http_status": 403}, {"http_status": 200, "erro": "pagina_vazia"}, {"http_status": 200}):
+        t = _rasc(cfg, lead, {"classe_site": "site_quebrado", "url_testada": "https://x.com.br/", **bloqueado},
+                  ["cnpj_receita"])
+        assert "Achei X no cadastro público de CNPJ. Eu faço" in t, bloqueado
+        assert "x.com.br" not in t and "não abre" not in t and "não têm site" not in t
     ruim = {"classe_site": "site_real", "url_testada": "https://x.com.br/", "mobile": False, "ssl": False}
     t = _rasc(cfg, lead, ruim)
-    assert "e vi que o site não tem o cadeado de segurança (HTTPS) e não está adaptado para celular." in t
+    assert "e vi que o site não tem o cadeado de segurança (HTTPS)." in t  # um fato só (D-052)
+    assert "adaptado para celular" not in t
     assert "numa pesquisa pública" in t and "Eu faço ajustes em sites, sem refazer tudo do zero." in t
 
 
@@ -59,10 +66,10 @@ def test_rascunho_en(cfg):
     ({"classe_site": "so_rede_social", "redes": {"facebook": "https://facebook.com/joe"}},
      "and couldn't find a website, just Facebook."),
     ({"classe_site": "construtor_gratuito", "url_testada": "https://joe.wixsite.com/b"}, "(joe.wixsite.com)"),
-    ({"classe_site": "site_quebrado", "url_testada": "https://joe.co.uk/"},
-     "and tried to open joe.co.uk, but it didn't load"),
+    ({"classe_site": "site_quebrado", "url_testada": "https://joe.co.uk/", "http_status": 404},
+     "and noticed the website address I found doesn't open (joe.co.uk)"),
     ({"classe_site": "site_real", "url_testada": "https://joe.co.uk/", "mobile": False, "ssl": False,
-      "tempo_ms": 5000}, "saw that the website doesn't have the security padlock (HTTPS) and isn't mobile-friendly."),
+      "tempo_ms": 5000}, "saw that the website doesn't have the security padlock (HTTPS). I fix up"),
     ({"classe_site": "site_real", "url_testada": "https://joe.co.uk/"},
      "I came across Joe in a public listing. I build websites"),
 ])
@@ -74,10 +81,11 @@ def test_rascunho_en_por_classe(cfg, insp, trecho):
 def test_rascunho_le_booleanos_do_sqlite_como_0_e_1(cfg):
     """O SQLite devolve ssl/mobile como 0/1; None é "não medido" e não vira fato."""
     lead = {"nome": "X", "categoria": "restaurante"}
-    ruim = {"classe_site": "site_real", "url_testada": "https://x.com.br/", "ssl": 0, "mobile": 0}
-    t = _rasc(cfg, lead, ruim)
-    assert "HTTPS" in t and "adaptado para celular" in t
-    assert "isn't mobile-friendly" in _rasc(cfg, lead, ruim, idioma="en")
+    sem_https = {"classe_site": "site_real", "url_testada": "https://x.com.br/", "ssl": 0, "mobile": 1}
+    assert "HTTPS" in _rasc(cfg, lead, sem_https)
+    sem_mobile = {"classe_site": "site_real", "url_testada": "https://x.com.br/", "ssl": 1, "mobile": 0}
+    assert "adaptado para celular" in _rasc(cfg, lead, sem_mobile)
+    assert "isn't mobile-friendly" in _rasc(cfg, lead, sem_mobile, idioma="en")
     bom = {"classe_site": "site_real", "ssl": 1, "mobile": 1, "form_contato": 1}
     nao_medido = {"classe_site": "site_real", "ssl": None, "mobile": None, "form_contato": None}
     for insp in (bom, nao_medido):
@@ -133,7 +141,7 @@ def test_relatorio_top_pessoa_fisica_optout_exterior_e_marcacao(con, cfg):
     assert ids == [a, d]                       # ordenado por score, sem MEI e sem opt-out
     assert sel.omitidos_pessoa_fisica == 1 and sel.suprimidos == 1 and c not in ids
     ext = sel.leads[1]
-    assert ext["exterior"] and ext["idioma"] == "en" and ext["privacidade"] == "uk"  # D-048
+    assert ext["exterior"] and ext["idioma"] == "en-GB" and ext["privacidade"] == "uk"  # D-048, D-053
     assert "PECR" in ext["privacidade_rotulo"] and "TPS" in ext["privacidade_aviso"]
     assert ext["checar"] == ["email", "whatsapp", "telefone"]
     assert sel.leads[0]["whatsapp_link"].startswith("https://wa.me/5521900000024?text=")
@@ -236,6 +244,31 @@ def test_so_cnpj_aparece_como_site_nao_verificado(con, cfg):
     lead = selecionar(con, cfg).leads[0]
     assert lead["classe_rotulo"] == "Site não verificado (só CNPJ)" and lead["confianca"] == "baixa"
     assert lead["motivos"] == [("site não verificado", 24)]
+    assert lead["nao_verificado"] is True
+
+
+def test_so_osm_aparece_como_site_nao_verificado_no_relatorio_e_no_csv(con, cfg, tmp_path):
+    """D-052: o OpenStreetMap também não informa site; o lead sai com a etiqueta "não verificado"."""
+    repo = Repo(con)
+    r = ingest(repo, RawBusiness(fonte="osm_overpass", id_externo="node/77", nome="Oficina Só Osm",
+                                 cidade="Rio Bonito", regiao="RJ", categoria="oficina_mecanica",
+                                 telefones=["(21) 2000-0005"]), repo_cfg())
+    repo.add_inspection(r.business_id, InspectionResult(classe_site="sem_site", confianca="media"))
+    repo.add_score(r.business_id, ScoreResult(score=24, breakdown={"site_nao_verificado": 24}, versao="v"), None)
+    lead = selecionar(con, cfg).leads[0]
+    assert lead["classe_rotulo"] == "Site não verificado (só OpenStreetMap)" and lead["confianca"] == "baixa"
+    assert lead["nao_verificado"] is True
+    assert lead["oportunidade_motivo"] == "não encontrei site (só no OpenStreetMap; não conferido no Google Maps)"
+    assert "não encontrei" not in lead["rascunho"] and "WhatsApp" not in lead["rascunho"]
+    html, md, _ = gerar_relatorio(con, cfg, marcar=False, agora=datetime(2026, 12, 7, 9, 0))
+    texto_md, texto_html = md.read_text(encoding="utf-8"), html.read_text(encoding="utf-8")
+    assert "Oficina Só Osm · score 24 · não verificado" in texto_md
+    assert "1 com site não verificado (sem medição do site)" in texto_md
+    assert '<span class="nv" title="Sem medição do site">não verificado</span>' in texto_html
+    destino = tmp_path / "nv.csv"
+    exportar_csv(con, cfg, destino)
+    linha = next(csv.DictReader(destino.open(encoding="utf-8-sig"), delimiter=";"))
+    assert linha["nao_verificado"] == "sim" and linha["confianca"] == "baixa"
 
 
 def test_relatorio_nao_mostra_rede_ou_agenda_como_site(cfg):
@@ -433,3 +466,31 @@ def test_relatorio_e_csv_mostram_data_de_abertura(con, cfg, tmp_path):
     exportar_csv(con, cfg, destino)
     linhas = {r["nome"]: r for r in csv.DictReader(destino.open(encoding="utf-8-sig"), delimiter=";")}
     assert linhas["Cantina Nova"]["data_abertura"] == "2026-06-03"
+
+
+def test_agregador_no_campo_site_nao_aparece_como_site(cfg):
+    """D-052: o endereço de agregador ou diretório (Foursquare, TripAdvisor...) informado pela fonte não é site."""
+    from radar_leads.report.builder import agregadores, site_exibido
+
+    lista = agregadores(cfg)
+    sem = {"classe_site": "sem_site"}
+    assert site_exibido({"site_url": "https://4sq.com/AbCd"}, sem, lista) is None
+    assert site_exibido({"site_url": "https://www.tripadvisor.pt/x"}, sem, lista) is None
+    assert site_exibido({"site_url": "https://exemplo.com.br/"}, sem, lista) == "https://exemplo.com.br/"
+
+
+def test_redes_novas_de_portugal_espanha_e_canada_saem_do_relatorio(con, cfg):
+    """D-021, ampliada no D-052: redes comuns de Portugal, Espanha e Canadá. Nomes inteiros, sem pegar negócio
+    pequeno com uma palavra parecida."""
+    from radar_leads.report.grandes import GrandesERedes
+
+    for rede in ("Swiss Chalet", "Pizza Pizza", "Subway", "Pizza Nova", "Tim Hortons", "Telepizza",
+                 "Foster's Hollywood", "Vapiano", "Rodilla"):
+        assert rede in cfg.grandes_e_redes.redes, rede
+    g = GrandesERedes(con, cfg)
+    assert g.rede("Swiss Chalet Express") == "Swiss Chalet"
+    assert g.rede("Foster's Hollywood") == "Foster's Hollywood"
+    assert g.rede("Pans & Company") == "Pans & Company"
+    assert g.rede("Telepizza Centro") == "Telepizza"
+    for pequeno in ("Sorveteria Hollywood Exemplo", "Pizzaria Exemplo", "Barbearia Swiss Exemplo", "Pizza Exemplo"):
+        assert g.rede(pequeno) is None, pequeno

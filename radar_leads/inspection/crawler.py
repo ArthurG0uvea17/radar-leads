@@ -1,6 +1,7 @@
 """site_inspector: visita a home e até N páginas internas, extrai sinais e classifica o site.
 
-Nunca acessa plataformas de rede social: URLs de perfil são só registradas (D-015).
+Nunca acessa plataformas de rede social: URLs de perfil são só registradas (D-015). Página de agregador ou diretório
+(Foursquare, TripAdvisor, Yelp, Google Maps..., lista em `agregadores`) não é site do negócio e não é visitada (D-052).
 Toda página buscada passa pelo guard (unidade "paginas") e pelo robots.txt (via HttpClient.fetch).
 """
 
@@ -12,7 +13,10 @@ from typing import Any
 
 from radar_leads.http import FetchResult, HttpClient
 from radar_leads.inspection.classify import (
+    ERROS_DE_PAGINA,
     Evidencia,
+    agregador_do_host,
+    causa_da_evidencia,
     classificar,
     nao_e_site_proprio,
     pagina_estacionada,
@@ -43,6 +47,7 @@ class SiteInspector:
         self.guard = guard
         self.paginas_internas = int(cfg.get("paginas_internas", 3))
         self.intervalo = float(cfg.get("intervalo_por_dominio_s", 2.0))
+        self.agregadores: list[str] = list(cfg.get("agregadores") or [])
         self.regiao = regiao_telefone
 
     def _fetch(self, url: str, *, inseguro: bool = False) -> FetchResult:
@@ -65,6 +70,8 @@ class SiteInspector:
         redes_out = dict(redes or {})
         ev = Evidencia(tem_redes=bool(redes_out), fontes=set(fontes or ()))
 
+        if agregador_do_host(site_url, self.agregadores):
+            site_url = None  # agregador ou diretório no lugar do site: vale como se a fonte não informasse site
         url, origem = site_url, ("fonte" if site_url else None)
         if not url:
             dom = next((dominio_email(e) for e in emails if email_corporativo(e)), None)
@@ -112,11 +119,16 @@ class SiteInspector:
             ssl_ok = (home.url_final or url).startswith("https://")
 
         ev.status, ev.erro = home.status, home.erro
+        final = home.url_final or url
+        if agregador_do_host(final, self.agregadores):
+            # o "site" redireciona para um agregador (ex.: 4sq.com), abra ou não: não é site do negócio (D-052)
+            sem = Evidencia(tem_redes=bool(redes_out), fontes=ev.fontes)
+            return self._resultado(sem, telefones=telefones, emails=emails, redes=redes_out,
+                                   url_testada=url, home=home, paginas=paginas)
         if not home.ok:
             return self._resultado(ev, telefones=telefones, emails=emails, redes=redes_out,
                                    url_testada=url, home=home, paginas=paginas)
 
-        final = home.url_final or url
         if rede_do_host(final):  # o "site" redireciona para uma rede social
             ev.rede_social = rede_do_host(final)
             return self._resultado(ev, telefones=telefones, emails=emails, redes=redes_out,
@@ -183,6 +195,9 @@ class SiteInspector:
         paginas: int = 0,
     ) -> InspectionResult:
         classe, conf = classificar(ev)
+        erro = home.erro if home else None
+        if classe == "site_quebrado" and erro is None and causa_da_evidencia(ev) in ERROS_DE_PAGINA:
+            erro = causa_da_evidencia(ev)  # 200 vazio ou estacionado: a causa fica gravada (D-052)
         tels = list(dict.fromkeys(telefones))
         whats, origem = sinal_whatsapp(list(dict.fromkeys(wa or [])), tels)
         return InspectionResult(
@@ -198,5 +213,5 @@ class SiteInspector:
             telefones=tels,
             redes=redes,
             paginas=paginas,
-            erro=home.erro if home else None,
+            erro=erro,
         )

@@ -299,7 +299,7 @@ def test_migracao_0005_marca_o_telefone_que_casou_com_o_maps(tmp_path):
         con.execute("INSERT INTO business_contacts (business_id, tipo, valor, fonte, criado_em)"
                     f" VALUES ({bid}, 'telefone', ?, 'cnpj_receita', 'a')", (tel,))
     con.commit()
-    assert apply_migrations(con) == [5, 6]
+    assert apply_migrations(con) == [5, 6, 7]
     fontes = dict(con.execute("SELECT valor, fontes FROM business_contacts").fetchall())
     assert fontes == {"+5521900000001": "cnpj_receita,apify",  # um telefone só: foi por ele que casou
                       "+5521900000002": "cnpj_receita", "+5521900000003": "cnpj_receita",  # dois: não dá p/ saber

@@ -211,6 +211,10 @@ Enquanto o remetente estiver com placeholder, o UA leva `https://exemplo.com`. P
 - Ativada em 2026-12-03 (`omitir_do_relatorio: true`), depois de o Arthur conferir a projeção. O top 10 do relatório
   de Rio Bonito não mudou com a regra ligada.
 - Teste: `test_grandes_e_redes_sinais_limites_e_chave`, `test_lista_de_redes_do_config_compara_palavras_inteiras`.
+- Ampliada em 2026-12-07 (D-052): mais 84 redes comuns de Portugal, da Espanha e do Canadá na lista `redes`. A
+  regra continua a mesma: nomes inteiros e só nomes que não aparecem em negócio pequeno por acaso. Nomes de rede
+  que também são palavras comuns ficaram de fora, mesmo quando apareceram nos dados.
+  Teste: `test_redes_novas_de_portugal_espanha_e_canada_saem_do_relatorio`.
 
 ## D-022 (Fase 2) Empresas recém-abertas no cnpj_receita
 2026-12-02 · implementado em 2026-12-03 · Arthur
@@ -406,6 +410,8 @@ Enquanto o remetente estiver com placeholder, o UA leva `https://exemplo.com`. P
 - Versão do score: `2026.12-v2`.
 - Testes: `test_so_cnpj_sem_site_vira_site_nao_verificado_com_confianca_baixa`,
   `test_so_cnpj_aparece_como_site_nao_verificado`.
+Ampliado pelo D-052 (2026-12-07, nota `2026.12-v3`): o OpenStreetMap também não informa site, e a lista dessas
+fontes fica em `scoring.fontes_sem_verificacao_de_site`.
 
 ## D-032 Desempate de nota por sinais reais de contato
 2026-12-02 · decidido · Arthur
@@ -640,6 +646,8 @@ Enquanto o remetente estiver com placeholder, o UA leva `https://exemplo.com`. P
 - Ativada no relatório em 2026-12-03 (`oportunidades.mostrar_no_relatorio: true`), depois de o Arthur conferir a
   projeção. A nota geral e a ordem do relatório de Rio Bonito não mudaram.
 - Teste: `tests/test_oportunidades.py`.
+Em parte substituído pelo D-052 (2026-12-07): as secundárias viram o "também", a automação passa a exigir canal
+público e sinal de demanda medidos (sem nota mínima) e o rascunho cita um único fato.
 
 ## D-043 Nomes normalizados, candidato por endereço + categoria e "tipo não verificado"
 2026-12-03 · implementado e aplicado em Rio Bonito em 2026-12-03 · Arthur
@@ -980,3 +988,252 @@ Enquanto o remetente estiver com placeholder, o UA leva `https://exemplo.com`. P
     555-01xx, Londres 020 7946 0xxx); negócios do Brasil só com e-mail `.example` (RFC 2606);
   - o aviso de privacidade não repete mais o nome da lei que já está no rótulo.
 - Testes: `tests/test_diario.py` (pipeline falso, sem rede).
+
+## D-051 Painel web local (`radar painel`)
+2026-12-08 · decidido e aplicado · Arthur
+- `radar painel` abre um painel no navegador para buscar e revisar leads sem o terminal. Feito em cinco etapas
+  (A: Início e Leads; B: detalhe, status e SAIR; C: Nova busca; D: candidatos, histórico e cotas; E: README,
+  demonstração e esta decisão). Dependências à parte, no extra `[painel]` (FastAPI, uvicorn, python-multipart),
+  sem build e sem nada carregado de fora (CSS e JS do próprio pacote).
+- Segurança, igual em todas as telas:
+  - só escuta em 127.0.0.1 (`exigir_local` recusa qualquer outro endereço) e confere o Host de todo pedido, para
+    barrar DNS rebinding;
+  - toda ação que grava é POST com token CSRF e origem local; as páginas abrem o banco com `PRAGMA query_only`;
+  - CSP `'self'`, sem frame, sem referrer para fora, sem cache;
+  - nenhuma rota envia mensagem: o rascunho é para copiar e o link `wa.me` é aberto por você no navegador.
+- Sem regra nova: a tabela de leads é a mesma seleção do relatório (com todos os status, filtrada por canal), o
+  detalhe usa os mesmos fatos medidos, motivos e rascunho, e o SAIR usa a mesma lógica do `radar optout`
+  (`radar_leads/optout.py`). O status "descartado" só entra pelo SAIR. MEI/EI segue com só o canal público.
+- Nova busca: o plano é o dry-run do pipeline e a execução é o mesmo `executar` do `radar run`, com as mesmas
+  fontes, cotas e ledger. O painel acrescenta:
+  - fontes da tela: `cnpj_receita` (só no Brasil), `osm_overpass` e `apify`. O Apify começa desmarcado;
+  - teto do Apify de US$ 0,50 por busca e US$ 3,60 no mês pelo ledger, mesmo que o config permita mais. O que
+    sobra vira o `maxTotalChargeUsd` da execução. Executar com Apify pede a confirmação explícita do custo e o
+    saldo do mês é conferido de novo na hora;
+  - executar exige o plano feito antes: token de uso único, válido por 15 minutos;
+  - PageSpeed começa desmarcado. O relatório não é gerado: a revisão é no painel;
+  - países pelo nome em português (`paises.<código>.rotulo` no `config.yaml`), em ordem alfabética, com o padrão
+    primeiro.
+- Uma busca por vez (`radar_leads/trava.py`): lock do sistema operacional em `<app.data_dir>/busca.lock`,
+  compartilhado entre o painel e os comandos que gravam um run (`run`, `diario`, `inspecionar-pendentes`,
+  `recasar`, `candidatos confirmar|recusar`). Quem chega depois recebe a mensagem de quem está rodando; o dry-run só
+  lê e não trava. Se o processo morrer, o sistema solta o lock.
+- Candidatos: a mesma decisão do `radar candidatos confirmar|recusar`, um par por vez, dentro da trava. Nada é
+  aplicado sem o clique. Nome e endereço de MEI/EI ficam ocultos na tela.
+- Histórico de buscas: cada run com a origem (terminal, painel, rotina diária, recasar, candidato, nota refeita),
+  parâmetros, números por fonte, erros sem e-mail nem CNPJ, e o consumo de cota da própria busca.
+- Cotas: consumo do dia e do mês de cada fonte pelo ledger e os últimos registros agrupados por busca e fonte
+  (registros, quantidade, custo e até 3 notas), em vez de uma linha por página. URL de site nas notas aparece
+  como "(endereço do site)".
+- Demonstração e captura: `scripts/demo_painel.py` sobe o painel numa pasta temporária com dados 100% fictícios
+  (nomes inventados, domínios `.example`, celulares (21) 90000-00xx, faixas reservadas dos EUA e de Londres e
+  CNPJs de exemplo), sem rede: a Nova busca e a decisão de candidato usam versões de demonstração e o Apify fica
+  desligado. `--captura` grava `docs/exemplo/painel-exemplo.png` pelo Edge sem janela (perfil temporário,
+  apontado só para o painel local).
+- Testes: `tests/test_painel.py`, `tests/test_painel_busca.py`, `tests/test_painel_registros.py` e
+  `tests/test_demo_painel.py` (sem rede, banco temporário).
+
+## D-052 Oportunidade principal e "também", automação só com sinais medidos e nota v3
+2026-12-07 · decidido e aplicado · Arthur
+- Cada lead tem uma oportunidade principal e um "também" com as outras que valem. O pacote site novo + automação é
+  aceito: com a prioridade padrão, o site novo é a principal e a automação fica no "também".
+- Automação de atendimento (`oportunidades.automacao_atendimento`), só com sinais medidos, nunca presumidos:
+  - canal público medido: link `wa.me`, celular (no Brasil, provável WhatsApp, não confirmado) ou telefone
+    publicado. Sem canal, não há automação;
+  - sinal forte de demanda, que permite ser a principal: categoria em que agenda e atendimento importam
+    (`categorias_agenda`: barbearia, salão de beleza, clínica de estética, oficina mecânica) ou 50 avaliações ou
+    mais no Google Maps (`avaliacoes_min`);
+  - restaurante e hamburgueria com horário publicado no OpenStreetMap (`categorias_pedidos`) é sinal fraco: a
+    automação fica só no "também", nunca na principal;
+  - agenda online já em uso (D-033, D-034) e site ainda não inspecionado também deixam a automação só no "também";
+  - o motivo lista os sinais medidos, incluindo horário publicado e "site sem link de WhatsApp nem formulário de
+    contato" (só para site próprio inspecionado);
+  - saem da regra do D-042 a nota mínima no Maps (4,5) e a chave `aceitar_celular_como_whatsapp`.
+- Nota v3 (`scoring.versao: 2026.12-v3`, `scoring.fontes_sem_verificacao_de_site: [cnpj_receita, osm_overpass]`):
+  "sem site" de negócio que só o CNPJ e/ou o OpenStreetMap conhecem é "site não verificado", com confiança baixa
+  (40 × 0,6 = 24), seja qual for a confiança da inspeção. As notas v2 continuam no banco para comparar, porque a
+  tabela `scores` só cresce. A v2 volta com `versao: 2026.12-v2` e `fontes_sem_verificacao_de_site: [cnpj_receita]`.
+- "Não verificado" é o lead sem medição do site: o "sem site" ou o "só rede social" que só essas fontes conhecem, ou
+  o site ainda não inspecionado. Ele fica com confiança baixa, ganha a etiqueta "não verificado" no painel e no
+  relatório e a coluna `nao_verificado` no CSV, e o rascunho não afirma nada sobre o site (nem "vocês não têm site,
+  só o Instagram"). A nota de "só rede social" (32) não mudou.
+- Rascunhos (o formato do D-047 continua):
+  - um único fato medido por mensagem;
+  - "WhatsApp" só aparece quando um link `wa.me` foi medido, em qualquer país e em qualquer parte do texto. Com só
+    telefone medido, o fato diz "telefone" e a oferta vira "atendimento automático por mensagem";
+  - fato da automação, nesta ordem: link `wa.me`, número de avaliações no Maps, site sem formulário de contato nem
+    botão de mensagem, telefone publicado;
+  - sem promessa de ganho, terminando com "responder SAIR" (em inglês, "reply STOP").
+- Painel e relatório mostram a principal e o "também" (tabela, Início e detalhe). O filtro de oportunidade acha o
+  lead quando ela é a principal ou está no "também".
+- `radar inspecionar-pendentes` (`--limite`, `--dry-run`):
+  - inspeciona só os leads da tabela do painel nunca inspecionados, sem descoberta nova. Primeiro os que têm site
+    informado pela fonte, depois os demais, na ordem do relatório;
+  - lote de até `app.max_inspecoes_por_run` (150) por execução, com robots.txt, pausa por domínio e a cota diária
+    do `site_inspector` no ledger. A cota atingida para o lote;
+  - depois do lote refaz a nota de todos com a versão atual. Sem PageSpeed (segue nos 30 primeiros e 10 por busca,
+    D-046), sem relatório e sem custo. Cada lote fica nos runs com `modo: inspecionar_pendentes`.
+- Nenhuma regra de privacidade mudou e nenhum custo de API aumentou.
+- Testes: `tests/test_oportunidades.py` (cada sinal, o caso não verificado e os rascunhos),
+  `tests/test_pendentes.py`, `tests/test_painel.py`, `tests/test_report.py` e `tests/test_scoring.py`.
+- Aplicado em 2026-12-07, depois de um backup (`data/radar.db.antes-d052-2026-12-07`):
+  - `inspecionar-pendentes` em 3 lotes (runs #23, #24 e #25): 395 de 395 inspecionados, sem erro, 419 das 2.700
+    páginas do dia. Só os 101 com site informado gastaram páginas; os outros 245 não tinham URL nem e-mail
+    corporativo para testar e saíram como "sem site" (244) ou "só rede social" (1), todos "não verificado", só do
+    OpenStreetMap, com confiança baixa;
+  - a v3 não mudou nenhuma nota já existente: os 345 "sem site" só do CNPJ, do OSM ou dos dois já estavam com 24,
+    porque a inspeção deles já dava confiança baixa. Mudou o motivo ("site não verificado" em vez de "sem site"), a
+    etiqueta e o rascunho. Toda mudança de nota veio das 395 inspeções novas (1.655 notas v3 gravadas);
+  - tabela do painel, 978 leads, antes → depois:
+
+    | | Site novo | Automação | Reforma | Nenhuma medida |
+    |---|---:|---:|---:|---:|
+    | Principal | 492 → 811 | 3 → 8 | 34 → 44 | 449 → 115 |
+    | "Também" | 0 → 0 | 10 → 170 | 3 → 4 | |
+
+  - "não verificado": antes, 106 com o rótulo da época (só CNPJ), além de 395 nunca inspecionados; depois, 723,
+    e nenhum lead sem inspeção;
+  - restaurantes e hamburguerias com automação como principal: 2, os dois com mais de 500 avaliações no Google
+    Maps. Outros 126 ficam com a automação só no "também";
+  - dos 101 sites testados, 25 viraram "site quebrado": 13 sem DNS, 2 com erro de SSL, 2 com 404, 3 com 403 e 5 com
+    status 200 e página quase vazia. Os 8 últimos podem abrir para uma pessoa (robô bloqueado ou site feito em
+    JavaScript). A regra de "site quebrado" é anterior a esta decisão e ficou como está, para o Arthur decidir. O
+    Arthur decidiu no mesmo dia (seção abaixo).
+- Site quebrado, agregadores e redes (decidido e aplicado em 2026-12-07):
+  - a causa do "site quebrado" decide quanto ele vale. DNS inexistente, erro de SSL e domínio estacionado são falha
+    medida. 404 (e 410), outro erro HTTP e falta de resposta são falha com confiança menor. 403 (e 401 e 429) e
+    página quase vazia viram "não verificado": o site pode estar bloqueando robôs ou depender de JavaScript;
+  - a etiqueta desses é "não verificado: pode estar bloqueando robôs ou depender de JavaScript", e o rótulo do site
+    é "Site não verificado (pode estar bloqueando robôs ou depender de JavaScript)";
+  - rascunho: site que não abre diz só "o endereço do site que encontrei não abre (endereço)", nunca "vocês não
+    têm site". Com 403 ou página quase vazia o rascunho não afirma nada sobre o site;
+  - nota v4 (`scoring.versao: 2026.12-v4`, `scoring.confianca_site_quebrado`). O peso do site quebrado (30) segue a
+    confiança da causa: inteiro na falha medida, 30 × 0,85 = 25,5 com confiança menor e 30 × 0,6 = 18 no "não
+    verificado". As notas v3 continuam no banco; sem a chave `confianca_site_quebrado` a regra volta a ser a da v3;
+  - a inspeção nova grava a causa: o status HTTP, ou `pagina_vazia` e `estacionado` no campo `erro` quando a página
+    respondeu 200. Inspeção antiga com 200 e sem causa gravada conta como página quase vazia: na dúvida, "não
+    verificado";
+  - agregadores e diretórios (`fontes.site_inspector.agregadores`: Foursquare, TripAdvisor, Yelp, Google Maps,
+    TheFork, Just Eat, SkipTheDishes, Páginas Amarelas e outros) não são site do negócio. O endereço deles no campo
+    "site" não é visitado e vale como se a fonte não informasse site; endereço que redireciona para um deles também.
+    Também não aparece como site no relatório nem no CSV. Instagram e Facebook já eram rede social;
+  - lista de redes do D-021 ampliada com 84 redes de Portugal, da Espanha e do Canadá;
+  - sem PageSpeed e sem nenhuma chamada paga. Backup antes: `data/radar.db.antes-d052b-2026-12-07`;
+  - testes: `tests/test_inspection.py` (causa de cada falha, agregadores e redirecionamento),
+    `tests/test_scoring.py` (peso por causa e a v3 para comparar), `tests/test_oportunidades.py` (motivo, etiqueta
+    e rascunho), `tests/test_report.py` e `tests/test_painel.py`.
+- Aplicado em 2026-12-07 (segunda parte):
+  - 4 leads tinham um agregador no lugar do site (Foursquare, Páginas Amarelas, Just Eat e SkipTheDishes) e foram
+    reinspecionados com a regra nova (runs #26 e #27, 4 páginas grátis do `site_inspector`). Os 4 viraram "Site não
+    verificado (só OpenStreetMap)";
+  - nota v4 de todos refeita no run #28 (1.655 notas). 23 leads da tabela mudaram de nota: 12 de 30 para 18 no peso
+    do site (403 ou página quase vazia), 7 de 30 para 25,5 (404 ou sem resposta) e os 4 dos agregadores de 30 para 24;
+  - 16 leads da tabela mudaram de rótulo: 12 com "não verificado: pode estar bloqueando robôs ou depender de
+    JavaScript" (7 por 403, 5 por página quase vazia) e os 4 dos agregadores. Os 35 sites que não abrem por DNS
+    (25), SSL (3), 404 (6) ou falta de resposta (1) seguem como falha medida, só com o motivo novo;
+  - 66 leads de 51 redes saíram da tabela (Toronto 36, Madri 17, Lisboa 13): de 978 para 912 leads. Nenhuma
+    oportunidade principal mudou entre os que ficaram;
+  - tabela do painel, 978 → 912 leads:
+
+    | | Site novo | Automação | Reforma | Nenhuma medida |
+    |---|---:|---:|---:|---:|
+    | Principal | 811 → 758 | 8 → 7 | 44 → 43 | 115 → 104 |
+    | "Também" | 0 → 0 | 170 → 158 | 4 → 3 | |
+
+  - "não verificado": 723 → 691 (as redes saíram e 16 entraram). Restaurantes e hamburguerias com automação como
+    principal seguem 2, os dois em Rio Bonito com mais de 500 avaliações.
+
+## D-053 Rascunho na variante do país, e-mail de domínio inexistente e busca por nome no painel
+2026-12-07 · decidido e aplicado · Arthur
+- Rascunho fora do Brasil. No teste do painel, os leads de Lisboa saíam em português do Brasil e com a cidade do
+  remetente:
+  - cada texto é uma variante (`VARIANTES` em `report/drafts.py`): português do Brasil (pt-BR), português de
+    Portugal (pt-PT), inglês (en, en-US, en-CA, en-GB) e espanhol da Espanha (es-ES). O país do negócio escolhe a
+    variante "<idioma>-<país>" quando ela existe; senão, a padrão do idioma (pt: Brasil; en: inglês geral; es:
+    Espanha, também no México). Francês e alemão ainda saem em inglês;
+  - EUA e Canadá usam o mesmo texto em inglês; o Reino Unido muda só a saudação ("Hi, hope you're well.");
+  - as regras do D-047 e do D-052 valem em todas: um único fato medido, sem promessa de ganho, "WhatsApp" só com
+    link `wa.me` medido e opt-out no fim ("responder SAIR" em português, "reply STOP" em inglês, "responder BAJA"
+    em espanhol);
+  - Portugal: "Olá, tudo bem? Sou o <nome>.", telemóvel, contacto, marcações, encomendas e "Posso mostrar-vos uma
+    ideia rápida?". Espanha: "Hola, ¿qué tal? Soy <nome>.", o negócio tratado por "ustedes", móvil, reseñas e
+    "¿Puedo enseñarles una idea rápida?". Das fontes que não são o Google, "Dei com" e "Di con", para não repetir o
+    "encontrei" do fato;
+  - localidade de quem escreve: `remetente.cidade` só nos rascunhos de negócios do país do remetente
+    (`remetente.pais`, padrão BR). Nos outros países vale `remetente.cidade_exterior`, vazia por padrão: a frase sai
+    sem localidade;
+  - o painel e o relatório mostram a variante real no título do rascunho ("português de Portugal", "inglês do
+    Canadá", "espanhol da Espanha"). Idioma sem texto continua como "inglês; francês ainda sem tradução".
+- E-mail de domínio inexistente. Quando o site do lead falhou por DNS, o e-mail do mesmo domínio (ou de um
+  subdomínio dele) é marcado "domínio inexistente":
+  - aparece riscado, com o aviso, no detalhe do painel e no relatório, e não é oferecido como canal de abordagem;
+  - não conta como canal: na tabela, no filtro "Canal público", na contagem "com canal", no "exigir contato" do
+    relatório e no desempate de nota (D-032). No CSV, coluna `email_dominio_inexistente`;
+  - a nota não muda: o "tem e-mail" (+3) desses leads fica até a próxima versão da nota (feito no D-054,
+    nota v5);
+  - limite: a inspeção guarda só o endereço testado. Se ele redirecionar para outro domínio que não existe, o
+    e-mail do endereço testado também é marcado.
+- Busca por nome na tela Leads (`busca`): sem diferenciar maiúsculas e acentos; com várias palavras, todas precisam
+  estar no nome. Combina com os outros filtros e continua na ordenação e na paginação.
+- Testes: `tests/test_paises.py` (variante por país, localidade, as regras em todas as variantes, "y" que vira
+  "e"), `tests/test_painel.py` (e-mail de domínio inexistente, busca por nome, título do rascunho) e
+  `tests/test_report.py`.
+- Conferido em 2026-12-07 nos dados reais, só leitura e sem chamada externa: dos 912 leads da tabela, 269 têm
+  rascunho em pt-PT (Portugal), 276 em es-ES (Espanha), 200 em en-CA (Canadá) e 167 em pt-BR (Brasil). Nenhum
+  rascunho fora do Brasil leva a cidade do remetente ou sai em português do Brasil. 2 leads têm e-mail de domínio
+  inexistente; nenhum dependia só dele, e "com canal" segue em 371.
+
+## D-054 Nota v5: e-mail de domínio inexistente não soma
+2026-12-07 · decidido e aplicado · Arthur
+- Fecha a pendência do D-053. O e-mail de um domínio que não existe no DNS (o site desse domínio, ou do domínio
+  acima dele, falhou no DNS) não chega, então não é contato:
+  - não soma o "tem e-mail" (+3);
+  - não conta como contato na nota: se era o único, vale o "sem forma de contato" (−40), como em qualquer lead
+    sem canal. Nos dados reais nenhum lead está nesse caso.
+- Nota v5 (`scoring.versao: 2026.12-v5`, `scoring.email_de_dominio_inexistente_conta: false`). Sem a chave no
+  config, a regra volta a ser a da v4. As notas v1 a v4 continuam no banco para comparar.
+- A regra que marca o e-mail é a mesma do D-053 (`email_dominio_inexistente`, agora em `normalize/address.py`) e
+  vale igual para a nota, o relatório, o CSV e o painel.
+- Aplicado em 2026-12-07, sem nenhuma chamada externa. Backup antes: `data/radar.db.antes-v5-2026-12-07`. A nota
+  v5 de todos foi refeita no run #29 (1.655 notas):
+  - dos 912 leads da tabela, 2 mudaram, os mesmos 2 do D-053: de 43 para 40, do 34º e 35º lugar para o 99º e
+    102º;
+  - os outros mantêm a ordem entre si, e "com canal" segue em 371.
+- Ficam para depois, como limitação conhecida no README: rascunho em francês e alemão (sai em inglês) e espanhol
+  do México (usa o texto da Espanha).
+- Teste: `tests/test_scoring.py` (sinal, v5 com e sem outro canal, v4 para comparar).
+
+## D-055 Categoria a conferir: selo sem tirar da tabela e sem mudar a nota
+2026-12-09 · decidido e aplicado · Arthur
+- Motivo: leads do CNPJ cuja categoria parece errada. A fonte do CNPJ já filtra pelo CNAE principal, então nenhum
+  lead tem CNAE principal de comércio, serviço financeiro ou lazer; os sinais vêm do nome, dos CNAEs secundários e
+  da categoria que outra fonte deu.
+- Selo "categoria a conferir" no painel (tabela, detalhe e Início) e no relatório (HTML e Markdown), com o motivo.
+  O lead fica na tabela e a nota não muda. Sinal forte, que dá o selo:
+  - CNAE principal fora dos CNAEs da categoria. Os `dedupe.cnaes_compativeis` contam como da categoria (ex.:
+    estética num salão);
+  - palavra de outra atividade no nome, por começo de palavra e sem acento (`categoria_a_conferir.nome`: comércio,
+    serviço financeiro, lazer e eventos);
+  - CNAE secundário de serviço financeiro (divisões 64 a 66) ou de lazer (90 a 93), menos `exceto_cnae`
+    (6462000, holdings de instituições não financeiras).
+- CNAE secundário de comércio (45 a 47) fora do ramo da categoria é só uma dica no detalhe, sem selo. O do mesmo
+  ramo é normal (`categoria_a_conferir.ramo`): bebidas e alimentos num restaurante, peças e lubrificantes numa
+  oficina, cosméticos num salão.
+- MEI/EI segue o D-044: nada do cadastro chega ao lead, nem os CNAEs. Só o nome público pode dar o selo.
+- Os 2 restaurantes com CNAE principal de lanchonete (categoria vinda do OpenStreetMap) ficam como estão, com o
+  selo.
+- `categoria_a_conferir.ocultar` (desligado): ligado, os leads com selo saem da tabela do painel e do relatório,
+  continuam no banco e no CSV e aparecem em "Fora da tabela". No painel há também o filtro "Categoria a conferir".
+- Campo novo `cnaes_secundarios` no registro do CNPJ, só com dado público da Receita:
+  - a descoberta já grava o campo;
+  - `radar cnpj secundarios` completa os registros antigos pelo recorte local, sem rede e sem custo, dentro da
+    trava de uma busca por vez. `--dry-run` só conta;
+  - a descrição dos CNAEs nos motivos vem da tabela `cnaes` do recorte; sem ela, sai só o código.
+- Aplicado em 2026-12-09, sem nenhuma chamada externa. Backup antes: `data/radar.db.antes-d055-2026-12-09`.
+  - `radar cnpj secundarios`: 704 registros do CNPJ completados, 356 com algum CNAE secundário, nenhum fora do
+    recorte 2026-11. Nada mais mudou no banco: notas, contatos e demais campos iguais ao backup;
+  - dos 912 leads da tabela, 15 com selo: restaurante 8, hamburgueria 5, oficina mecânica 1, clínica de estética 1.
+    Pelo sinal: CNAE principal 2, nome 8, secundário de lazer 5, secundário financeiro 0 (o único era holding).
+    Mais 16 só com a dica de comércio de outro ramo. Um lead pode ter mais de um sinal.
+- Testes: `tests/test_categoria_conferir.py` (regra, relatório, painel, ocultar, MEI/EI, descoberta e o comando);
+  a fixture do CNPJ em `tests/test_sources.py` ganhou CNAEs secundários.

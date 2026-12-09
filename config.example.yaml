@@ -9,7 +9,9 @@ remetente:
   email: "voce@exemplo.com"
   site: "https://exemplo.com"
   whatsapp: "+55 00 00000-0000"
-  cidade: "Sua Cidade"
+  cidade: "Sua Cidade"        # entra só nos rascunhos de negócios do seu país (pais)
+  pais: "BR"
+  cidade_exterior: ""         # localidade nos rascunhos de outros países, igual em todos os idiomas; vazia: nenhuma
   assinatura_completa: "{nome} · {site} · {email}"   # aceita {nome}, {marca}, {site}, {email} e {whatsapp}
 
 fontes:

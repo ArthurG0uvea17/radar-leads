@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
+from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
 from rapidfuzz.distance import OSA
@@ -72,6 +74,14 @@ def dominio_email(email: str | None) -> str | None:
     if not email or "@" not in email:
         return None
     return email.rsplit("@", 1)[1].lower()
+
+
+def email_dominio_inexistente(email: str | None, insp: Mapping[str, Any] | None) -> bool:
+    """O e-mail é do domínio cujo site falhou no DNS (D-053): o domínio não existe, então o e-mail não chega. Vale
+    para o próprio domínio e seus subdomínios; um subdomínio que falhou não diz nada do domínio de cima."""
+    dom = dominio_email(email)
+    h = host((insp or {}).get("url_testada"))
+    return bool(dom and h and (insp or {}).get("erro") == "dns" and (dom == h or dom.endswith("." + h)))
 
 
 def provedor_com_erro(dominio: str | None) -> str | None:

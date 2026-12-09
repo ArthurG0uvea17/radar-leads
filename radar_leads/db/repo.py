@@ -14,7 +14,7 @@ from radar_leads.normalize.address import email_de_contador, normalizar_endereco
 from radar_leads.normalize.dedupe import Candidato
 from radar_leads.normalize.names import normalizar_nome
 
-STATUS_VALIDOS = ("novo", "revisado", "contatado", "descartado", "cliente")
+STATUS_VALIDOS = ("novo", "revisado", "contatado", "respondeu", "sem_interesse", "ignorado", "descartado", "cliente")
 _JSON_COLS = {"redes", "origem_campos"}
 
 

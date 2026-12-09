@@ -43,7 +43,9 @@ class RemetenteCfg(_Base):
     email: str = "voce@exemplo.com"
     site: str = "https://exemplo.com"
     whatsapp: str = ""
-    cidade: str = ""  # "Aqui é o <primeiro nome>, aqui de <cidade>." Vazia: a frase sai sem a cidade (D-047)
+    cidade: str = ""  # "Aqui é o <primeiro nome>, de <cidade>." Vazia: a frase sai sem a cidade (D-047)
+    pais: str = "BR"  # país do remetente: `cidade` só entra nos rascunhos de negócios deste país (D-053)
+    cidade_exterior: str = ""  # localidade nos rascunhos dos outros países; vazia: sem localidade (D-053)
     # Assinatura da segunda mensagem, se a pessoa responder: aceita {nome}, {marca}, {site}, {email} e
     # {whatsapp}. Vazia: nome, marca, site e e-mail. A primeira mensagem não leva assinatura (D-047).
     assinatura_completa: str = ""
@@ -89,6 +91,7 @@ class PaisCfg(_Base):
     """Um país da busca (D-048). O que não está na tabela usa `paises.padrao`."""
 
     nome: str | None = None  # como o país entra no local da busca do Apify ("Lisboa, Portugal"); vazio: o código
+    rotulo: str | None = None  # nome em português nas telas do painel ("Espanha"); vazio: o `nome` ou o código
     idioma: str = "en"  # termos de busca das categorias e rascunho (sem rascunho no idioma: inglês)
     admin_levels: list[str] = Field(default_factory=list)  # níveis do município no OSM; vazio: os da fonte
 
@@ -113,6 +116,19 @@ class PerfilPrivacidadeCfg(_Base):
 class ForaDoAlvoCfg(_Base):
     categorias_maps: list[str] = Field(default_factory=list)  # categoria do Maps que tira do alvo (D-038)
     nomes: list[str] = Field(default_factory=list)  # palavra no nome, quando o Maps não decide
+
+
+class CategoriaAConferirCfg(_Base):
+    """Selo "categoria a conferir" (D-055): não tira o lead da tabela nem muda a nota, a menos que `ocultar` esteja
+    ligado. Sinal forte (selo): CNAE principal fora dos CNAEs da categoria, palavra de outra atividade no nome ou CNAE
+    secundário de `divisoes_secundarias` (menos `exceto_cnae`). CNAE secundário de comércio fora do ramo da categoria
+    é só uma dica no detalhe."""
+    ocultar: bool = False
+    nome: dict[str, list[str]] = Field(default_factory=dict)  # atividade -> palavras (começo de palavra, sem acento)
+    divisoes_secundarias: dict[str, list[str]] = Field(default_factory=dict)  # atividade -> divisões (2 dígitos)
+    exceto_cnae: list[str] = Field(default_factory=list)
+    divisoes_comercio: list[str] = Field(default_factory=lambda: ["45", "46", "47"])
+    ramo: dict[str, list[str]] = Field(default_factory=dict)  # categoria -> prefixos de CNAE do mesmo ramo
 
 
 class NomeDePessoaCfg(_Base):
@@ -140,9 +156,13 @@ class ReformaSiteCfg(_Base):
 
 
 class AutomacaoCfg(_Base):
-    avaliacao_min: float = 4.5
-    avaliacoes_min: int = 50
-    aceitar_celular_como_whatsapp: bool = True
+    """D-052: a automação vale com um canal público medido (WhatsApp ou telefone) e um sinal de demanda medido."""
+
+    avaliacoes_min: int = 50  # avaliações no Google Maps a partir das quais há volume de atendimento (sinal forte)
+    categorias_agenda: list[str] = Field(  # categorias em que agenda e atendimento importam (sinal forte)
+        default_factory=lambda: ["barbearia", "salao_beleza", "clinica_estetica", "oficina_mecanica"])
+    # Pedidos com horário publicado é sinal fraco: a automação fica só em "também", nunca principal.
+    categorias_pedidos: list[str] = Field(default_factory=lambda: ["restaurante", "hamburgueria"])
 
 
 class OportunidadesCfg(_Base):
@@ -192,9 +212,17 @@ class DedupeCfg(_Base):
 class ScoringCfg(_Base):
     versao: str
     pesos: dict[str, float]
+    # Fontes que não dizem nada sobre site: "sem site" de negócio que só elas conhecem é "site não verificado", com
+    # confiança baixa (D-031). v2: só o CNPJ; v3 (D-052): o OpenStreetMap também.
+    fontes_sem_verificacao_de_site: list[str] = Field(default_factory=lambda: ["cnpj_receita"])
     confianca_sem_site: dict[str, float] = Field(
         default_factory=lambda: {"baixa": 0.6, "media": 0.85, "alta": 1.0}
     )
+    # Peso de "site_quebrado" pela confiança da causa (D-052, v4). Sem a chave no config (notas antigas): peso inteiro.
+    confianca_site_quebrado: dict[str, float] = Field(default_factory=dict)
+    # E-mail de domínio inexistente (o site do domínio falhou no DNS, D-053) conta como "tem e-mail"? Sem a chave no
+    # config (notas até a v4): conta. A v5 (D-054) desliga.
+    email_de_dominio_inexistente_conta: bool = True
     limiares: dict[str, float] = Field(default_factory=dict)
 
 
@@ -239,6 +267,7 @@ class Config(_Base):
     nome_de_pessoa: NomeDePessoaCfg = Field(default_factory=NomeDePessoaCfg)
     grandes_e_redes: GrandesERedesCfg = Field(default_factory=GrandesERedesCfg)
     oportunidades: OportunidadesCfg = Field(default_factory=OportunidadesCfg)
+    categoria_a_conferir: CategoriaAConferirCfg = Field(default_factory=CategoriaAConferirCfg)
     paises: dict[str, PaisCfg] = Field(default_factory=dict)
     privacidade: dict[str, PerfilPrivacidadeCfg] = Field(default_factory=dict)
     agendamento: AgendamentoCfg = Field(default_factory=AgendamentoCfg)

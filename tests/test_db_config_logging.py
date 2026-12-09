@@ -14,7 +14,7 @@ from radar_leads.logging_setup import mask_secrets, setup_logging
 def test_migracoes_em_banco_vazio_e_idempotentes(tmp_path):
     con = connect(tmp_path / "a.db")
     primeira = apply_migrations(con)
-    assert primeira == [1, 2, 3, 4, 5, 6]
+    assert primeira == [1, 2, 3, 4, 5, 6, 7]
     assert apply_migrations(con) == []
     tabelas = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     for t in ["businesses", "business_contacts", "source_records", "inspections", "scores",
@@ -39,7 +39,7 @@ def test_migracao_0002_aceita_plataforma_agendamento_e_preserva_inspecoes(tmp_pa
     con.execute("INSERT INTO inspections (business_id, classe_site, confianca, url_testada, inspecionado_em)"
                 " VALUES (1, 'sem_site', 'media', 'https://x.com.br/', '2026-12-01T00:00:00')")
     con.commit()
-    assert apply_migrations(con) == [2, 3, 4, 5, 6]
+    assert apply_migrations(con) == [2, 3, 4, 5, 6, 7]
     linhas = con.execute("SELECT business_id, classe_site, confianca, url_testada FROM inspections").fetchall()
     assert [tuple(r) for r in linhas] == [(1, "sem_site", "media", "https://x.com.br/")]
     con.execute("INSERT INTO inspections (business_id, classe_site, inspecionado_em)"
@@ -67,7 +67,7 @@ def test_migracao_0004_candidato_por_par_preserva_dados(tmp_path):
                     f" VALUES ({i}, 'X{i}', 'x{i}', 't', '2026-12-01', '2026-12-01')")
     con.execute("INSERT INTO candidatos_casamento (business_id, fonte, id_externo, nome_fonte, similaridade, status,"
                 " criado_em, atualizado_em) VALUES (1, 'apify', 'p1', 'X', 95, 'recusado', 'a', 'a')")
-    assert apply_migrations(con) == [4, 5, 6]
+    assert apply_migrations(con) == [4, 5, 6, 7]
     assert [tuple(r) for r in con.execute("SELECT business_id, id_externo, status FROM candidatos_casamento")] == [
         (1, "p1", "recusado")]
     # o mesmo registro pode formar par com outro negócio; o mesmo par, não
@@ -144,3 +144,61 @@ def test_log_mascara_segredos(tmp_path, monkeypatch):
     for h in list(logging.getLogger().handlers):
         h.close()
         logging.getLogger().removeHandler(h)
+
+
+def test_migracao_0007_so_acrescenta_status_e_preserva_o_funil(tmp_path):
+    """D-051: respondeu, sem_interesse e ignorado entram; os cinco antigos continuam valendo, nenhuma linha muda e o
+    relatório continua puxando só "novo"."""
+    import shutil
+    import sqlite3
+
+    from radar_leads.config import PROJECT_ROOT
+
+    ate_0006 = tmp_path / "m"
+    ate_0006.mkdir()
+    for f in sorted((PROJECT_ROOT / "migrations").glob("000[1-6]_*.sql")):
+        shutil.copy(f, ate_0006)
+    con = connect(tmp_path / "c.db")
+    assert apply_migrations(con, ate_0006) == [1, 2, 3, 4, 5, 6]
+    antigos = ("novo", "revisado", "contatado", "descartado", "cliente")
+    for i, st in enumerate(antigos, 1):
+        con.execute("INSERT INTO businesses (id, nome, nome_normalizado, primeira_fonte, criado_em, atualizado_em)"
+                    f" VALUES ({i}, 'X{i}', 'x{i}', 't', '2026-12-01', '2026-12-01')")
+        con.execute("INSERT INTO leads_status (business_id, status, notas, reportado_em, atualizado_em)"
+                    f" VALUES ({i}, '{st}', 'nota {i}', {'NULL' if i % 2 else "'2026-12-02'"}, '2026-12-01')")
+    with pytest.raises(sqlite3.IntegrityError):  # antes da 0007 o status novo não existe
+        con.execute("UPDATE leads_status SET status = 'respondeu' WHERE business_id = 1")
+    antes = [tuple(r) for r in con.execute("SELECT * FROM leads_status ORDER BY business_id")]
+    assert apply_migrations(con) == [7]
+    assert [tuple(r) for r in con.execute("SELECT * FROM leads_status ORDER BY business_id")] == antes
+    for st in (*antigos, "respondeu", "sem_interesse", "ignorado"):
+        con.execute("UPDATE leads_status SET status = ? WHERE business_id = 1", (st,))
+    with pytest.raises(sqlite3.IntegrityError):
+        con.execute("UPDATE leads_status SET status = 'outro' WHERE business_id = 1")
+    assert con.execute("PRAGMA foreign_key_check").fetchall() == []
+    # apagar o negócio ainda apaga o status (ON DELETE CASCADE continua)
+    con.execute("DELETE FROM businesses WHERE id = 5")
+    assert con.execute("SELECT count(*) FROM leads_status WHERE business_id = 5").fetchone()[0] == 0
+
+
+def test_relatorio_continua_so_com_novo(cfg):
+    from radar_leads.config import DedupeCfg
+    from radar_leads.db.repo import STATUS_VALIDOS, Repo
+    from radar_leads.ingest import ingest
+    from radar_leads.models import RawBusiness, ScoreResult
+    from radar_leads.report.builder import carregar_candidatos
+
+    con = connect(cfg.db_path)
+    apply_migrations(con)
+    repo = Repo(con)
+    ids = {}
+    for i, st in enumerate(STATUS_VALIDOS, 1):
+        nome = f"Barbearia {st.replace('_', ' ').title()}"  # nomes diferentes: o dedupe não junta
+        r = ingest(repo, RawBusiness(fonte="osm_overpass", id_externo=f"node/{i}", nome=nome, cidade="Rio Bonito",
+                                     regiao="RJ", categoria="barbearia"), DedupeCfg())
+        repo.add_score(r.business_id, ScoreResult(score=50.0, breakdown={}, versao="v"), None)
+        repo.set_status(r.business_id, st)
+        ids[st] = r.business_id
+    assert len(set(ids.values())) == len(STATUS_VALIDOS)  # um negócio por status
+    assert [b["id"] for b in carregar_candidatos(con, incluir_reportados=True)] == [ids["novo"]]
+    con.close()

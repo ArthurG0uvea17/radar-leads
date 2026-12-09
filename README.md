@@ -14,7 +14,8 @@ termos de cada fonte (Google, Apify, OpenStreetMap, Foursquare e os sites inspec
 quem o roda.
 
 Veja um relatório de exemplo, gerado com dados 100% fictícios pelo mesmo código do relatório real:
-[docs/exemplo/relatorio-exemplo.md](docs/exemplo/relatorio-exemplo.md) (versão HTML ao lado).
+[docs/exemplo/relatorio-exemplo.md](docs/exemplo/relatorio-exemplo.md) (versão HTML ao lado). Para buscar e
+revisar sem o terminal, há um [painel local](#painel) no navegador.
 
 ## Visão geral
 
@@ -36,6 +37,7 @@ Veja um relatório de exemplo, gerado com dados 100% fictícios pelo mesmo códi
 - **Custo sob controle:** toda fonte paga ou com cota passa por um ledger e um guard antes de cada chamada. Sem
   cota configurada, a fonte não roda.
 - **Rotina diária** (`radar diario`) para o Agendador de Tarefas do Windows, com plano de cotas.
+- **Painel local** (`radar painel`) em 127.0.0.1: leads, Nova busca, candidatos, histórico e cotas. Não envia nada.
 
 ## Arquitetura
 
@@ -71,8 +73,10 @@ Veja um relatório de exemplo, gerado com dados 100% fictícios pelo mesmo códi
 | `radar_leads/http.py` | Cliente HTTP com robots.txt, pausa por domínio, tentativas e User-Agent identificável |
 | `radar_leads/paises.py` | Código de país, fontes por país e o que só existe no Brasil |
 | `radar_leads/diario.py` | Rotina diária: fontes grátis, Apify dentro do teto, relatório novo e log |
+| `radar_leads/painel/` | Painel local (FastAPI): telas, segurança (127.0.0.1, Host, CSRF), Nova busca e registros |
+| `radar_leads/trava.py` | Uma busca por vez entre o painel e os comandos que gravam um run |
 | `config.yaml` | Tudo que é regra: categorias, pesos, cotas, fontes, países, privacidade. Sem segredo nenhum |
-| `docs/decisions.md` | Registro das decisões (D-001 a D-050), com spikes e números reais |
+| `docs/decisions.md` | Registro das decisões (D-001 a D-055), com spikes e números reais |
 
 ## Instalação
 
@@ -232,10 +236,66 @@ O que muda fora do Brasil (D-048):
 | `radar status <id> <status>` | Funil: `novo`, `revisado`, `contatado`, `descartado`, `cliente`. Opção `--nota` |
 | `radar optout <valor>` | Descadastra telefone, e-mail, CNPJ ou domínio, em todos os países. `--pais PT` lê telefone local sem DDI |
 | `radar quota` | Consumo, teto e saldo de cada fonte com cota |
+| `radar painel` | Painel no navegador, só em 127.0.0.1 (veja [Painel](#painel)). `--porta`, `--sem-navegador` |
 | `radar pagespeed` | Mede o site dos leads do topo no PageSpeed. `--dry-run` mostra a fila (D-046) |
+| `radar inspecionar-pendentes` | Inspeciona só os leads da tabela nunca inspecionados, sem descoberta: com site informado primeiro, até 150 por execução, com robots.txt e a cota diária do inspetor; depois refaz a nota. `--limite`, `--dry-run` (D-052) |
 | `radar export --formato csv` | CSV (`;`, UTF-8 com BOM, abre no Excel). Opt-out sai em branco e MEI/EI sai mascarado |
 | `radar cnpj sync --origem <pasta>` | Importa os zips do CNPJ baixados à mão e gera o recorte local |
+| `radar cnpj secundarios` | Completa os CNAEs secundários dos registros do CNPJ já gravados, pelo recorte local, sem rede. `--dry-run` só conta (D-055) |
 | `radar spike foursquare\|apify\|pagespeed` | Teste mínimo de uma fonte com chave, com consumo real no ledger. `spike apify --so-estimar` só estima |
+
+## Painel
+
+Um painel no navegador para buscar e revisar leads sem o terminal (D-051). Ele só atende neste computador e nunca
+envia mensagem.
+
+![Lista de leads do painel, com dados fictícios](docs/exemplo/painel-exemplo.png)
+
+*Captura com dados 100% fictícios, gerada por `scripts/demo_painel.py --captura`.*
+
+Instale o extra do painel uma vez e abra:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -e ".[painel]"
+```
+
+```powershell
+.\.venv\Scripts\radar.exe painel
+```
+
+O navegador abre em http://127.0.0.1:8765. `--porta` troca a porta, `--sem-navegador` não abre o navegador e
+Ctrl+C para o painel.
+
+As telas:
+
+- **Início:** leads por cidade, oportunidades por tipo, status do funil, cotas, a última busca, os candidatos
+  pendentes e os leads com categoria a conferir.
+- **Leads:** a mesma seleção do relatório, com filtros (nome, cidade, categoria, oportunidade, score, status,
+  canal público e categoria a conferir), ordem por coluna e páginas.
+- **Detalhe do lead:** oportunidade, fatos medidos, motivos da nota, contato, rascunho para copiar, status no
+  funil e "Pediu para sair", que faz o mesmo que o `radar optout`. Com o selo "categoria a conferir", mostra o
+  motivo.
+- **Nova busca:** cidade, país, categorias e fontes. Primeiro vem o plano (dry-run: nada gravado nem cobrado),
+  depois você executa e acompanha o progresso na tela.
+- **Candidatos:** os casamentos duvidosos lado a lado, para confirmar ou recusar um por vez.
+- **Histórico:** cada busca com a origem, os parâmetros, os números por fonte, os erros e o consumo de cota.
+- **Cotas:** consumo do dia e do mês de cada fonte e os últimos registros, agrupados por busca e fonte.
+
+Segurança e custo:
+
+- **Só 127.0.0.1**, com o Host conferido em todo pedido. Toda ação que grava pede token CSRF; as páginas só leem
+  o banco.
+- **Nada é enviado.** O rascunho é para copiar e o link `wa.me` é você quem abre.
+- **Apify começa desmarcado** na Nova busca. Marcado, o teto é US$ 0,50 por busca e US$ 3,60 no mês (pelo
+  ledger), e executar pede a confirmação do custo. O PageSpeed também começa desmarcado.
+- **Uma busca por vez.** Enquanto o painel busca, `radar run`, `radar diario`, `inspecionar-pendentes`,
+  `recasar` e `candidatos confirmar|recusar` não começam, e vice-versa. Quem chega depois vê quem está rodando.
+
+Para ver o painel sem o seu banco, com dados fictícios e sem rede (a pasta temporária é apagada ao sair):
+
+```powershell
+.\.venv\Scripts\python.exe scripts\demo_painel.py
+```
 
 ## Rotina diária (Agendador de Tarefas do Windows)
 
@@ -309,18 +369,33 @@ dos pesos.
   moderno subtrai.
 - **"Sem site" é inferência** e tem confiança (baixa, média ou alta), que multiplica o peso (D-009).
 - **Problema de site real soma:** sem HTTPS, não adaptado ao celular, lento, sem formulário de contato.
-- **Contato acionável soma:** WhatsApp, celular ou e-mail. Sem contato nenhum, a nota cai bastante.
+- **Contato acionável soma:** WhatsApp, celular ou e-mail. Sem contato nenhum, a nota cai bastante. E-mail de
+  domínio inexistente não soma nem conta como contato (nota v5, D-054).
 - **Também somam:** categoria e cidade-alvo, empresa aberta há pouco, e muitas avaliações boas com presença fraca.
 
-A **oportunidade de venda** é um rótulo à parte e não muda a nota (D-042):
+A **oportunidade de venda** é um rótulo à parte e não muda a nota (D-042). Cada lead tem uma principal e um
+"também" com as outras que valem (D-052):
 
 - `site_novo`: sem site, só rede social, construtor gratuito ou site fora do ar;
 - `reforma_site`: site no ar com problema medido, PageSpeed incluído (D-046);
-- `automacao_atendimento`: WhatsApp e movimento no Maps, sem agenda online.
+- `automacao_atendimento`: canal público medido (WhatsApp ou telefone) e um sinal de demanda medido. Pode ser a
+  principal com categoria de agenda ou 50+ avaliações no Maps. Restaurante com horário publicado, agenda online já
+  em uso ou site ainda não inspecionado deixam a automação só no "também".
+
+Lead sem medição do site ("sem site" que só o CNPJ ou o OpenStreetMap conhecem, site ainda não inspecionado, ou
+site que respondeu 403 ou uma página quase vazia ao robô) leva a etiqueta **"não verificado"**, com confiança baixa
+(D-031, D-052). Site que não abre por DNS inexistente ou erro de SSL é falha medida; 404, falha com confiança menor.
+Endereço de agregador ou diretório (Foursquare, TripAdvisor, Yelp, Google Maps...) no lugar do site não conta como
+site (lista `fontes.site_inspector.agregadores`). E-mail do domínio cujo site não existe no DNS aparece como
+"domínio inexistente" e não conta como canal (D-053).
 
 O rascunho é curto, para WhatsApp (D-047): "Oi, tudo bem? Aqui é o <primeiro nome>, de <cidade>. Pesquisei
 <negócio> no Google e <fato medido>. Eu faço <oferta curta>. Posso te mostrar uma ideia rápida?", com o opt-out
-no fim. O fato vem só do que foi medido.
+no fim. Cita um único fato, só do que foi medido, e só diz "WhatsApp" com um link `wa.me` medido (D-052). Site que
+não abre vira só "o endereço do site que encontrei não abre", nunca "vocês não têm site". Fora do Brasil, o
+rascunho sai na variante do país: português de Portugal, inglês (EUA, Canadá e Reino Unido) e espanhol da Espanha,
+com o opt-out no idioma ("reply STOP", "responder BAJA"). Sua cidade (`remetente.cidade`) só entra nos rascunhos do
+seu país (`remetente.pais`); nos outros vale `remetente.cidade_exterior`, vazia por padrão (D-053).
 
 ## Fontes
 
@@ -369,10 +444,11 @@ O registro completo está em [docs/decisions.md](docs/decisions.md). O essencial
   - CNPJs diferentes nunca se fundem (D-013).
   - Casamento só por nome, abaixo do limiar, vira candidato e nada é aplicado (D-035, D-037, D-041).
   - Os dados pagos podem ser recasados de graça (D-040).
-- **Nota com incerteza.** "Sem site" tem confiança (D-009). Negócio que só o CNPJ conhece aparece como "site não
-  verificado" (D-031). Instagram, Linktree e agenda online nunca contam como site próprio (D-033).
+- **Nota com incerteza.** "Sem site" tem confiança (D-009). Negócio que só o CNPJ ou o OpenStreetMap conhecem
+  aparece como "site não verificado" (D-031, D-052). Instagram, Linktree e agenda online nunca contam como site próprio (D-033).
 - **Relatório útil e limpo.** Só leads com contato (D-020). A categoria é conferida pelo Google Maps (D-038).
-  Grandes e redes podem sair do topo (D-021). Há também o rótulo de oportunidade de venda (D-042).
+  Grandes e redes podem sair do topo (D-021). Há também o rótulo de oportunidade de venda, com principal e
+  "também" (D-042, D-052).
 - **MEI e empresário individual** são dado pessoal, tratados pela origem do dado (D-008, D-044). Detalhes na seção
   de privacidade.
 - **Qualquer país** com fontes, idioma e aviso de privacidade por país (D-048).
@@ -380,6 +456,10 @@ O registro completo está em [docs/decisions.md](docs/decisions.md). O essencial
   Brasil, o município precisa se marcar como lugar ou ter Wikidata antes de o nível mais local decidir. Testado de
   verdade em Lisboa, Madri e Toronto (D-049).
 - **Rotina diária** com fontes grátis todo dia e Apify só dentro do teto do dia e do mês (D-050).
+- **Painel local** só em 127.0.0.1, com CSRF, sem envio, Apify desmarcado e uma busca por vez (D-051).
+- **Categoria a conferir:** selo no painel e no relatório quando a categoria parece errada (CNAE principal de
+  outra categoria, nome de outra atividade, CNAE secundário financeiro ou de lazer). Não tira da tabela nem muda a
+  nota; `categoria_a_conferir.ocultar` esconde, desligado por padrão (D-055).
 
 ## Limitações
 
@@ -391,14 +471,19 @@ O registro completo está em [docs/decisions.md](docs/decisions.md). O essencial
 - **Mesmo nome na mesma cidade vira um negócio só** quando falta endereço para separar. Numa cidade grande, isso
   junta as filiais de rede: em Madri, 11 lugares "Burger King" do OSM viraram um só; em Toronto, 22 "Pizza Pizza".
   Dois negócios diferentes com o mesmo nome também podem se juntar. As coordenadas ainda não entram nessa regra.
+- **Categoria a conferir é heurística** (D-055): palavra no nome e CNAE secundário podem marcar um negócio
+  certo, e uma categoria errada sem nenhum desses sinais passa. As listas ficam em `categoria_a_conferir` no
+  `config.yaml`.
 - **Filtro de nome de pessoa é heurística** (D-039) e pode errar nos dois sentidos. As listas ficam em
   `nome_de_pessoa` no `config.yaml`.
 - **Casamento duvidoso depende de você.** Enquanto o candidato não é conferido, o lugar do Maps fica fora do banco.
-- **Grandes e redes por sinais simples** (D-021): lista de redes, o mesmo nome em 3 ou mais endereços, 1000 ou mais
-  avaliações. Rede fora da lista e com uma unidade só passa.
+- **Grandes e redes por sinais simples** (D-021): lista de redes (com redes comuns do Brasil, de Portugal, da
+  Espanha e do Canadá), o mesmo nome em 3 ou mais endereços, 1000 ou mais avaliações. Rede fora da lista e com uma
+  unidade só passa.
 - **Fora do Brasil:**
   - a busca no OSM foi testada de verdade em Portugal, Espanha e Canadá; o Apify fora do Brasil só no dry-run;
-  - rascunho em espanhol, francês e alemão ainda sai em inglês;
+  - limitação conhecida, para depois: rascunho em francês e alemão ainda sai em inglês, e o do México usa o
+    espanhol da Espanha (D-053, D-054);
   - os avisos de privacidade são um resumo, não aconselhamento jurídico.
 - **Sem expiração automática** dos dados no banco. Apague `data/` quando não precisar mais.
 - **Nenhum envio:** por desenho, o radar não manda mensagem. Abordar ou não é sempre decisão de quem lê o relatório.
@@ -472,4 +557,6 @@ Maps, OpenStreetMap, site) ou que está nos dados abertos do CNPJ.
 
 Os testes rodam **sem rede** (`pytest-socket`). Todo HTTP usa `httpx.MockTransport` e fixtures em `tests/fixtures/`.
 O relatório de exemplo é refeito com `.\.venv\Scripts\python.exe scripts\gerar_relatorio_exemplo.py`, sem banco,
-sem `config.local.yaml` e sem rede.
+sem `config.local.yaml` e sem rede. A captura do painel é refeita com
+`.\.venv\Scripts\python.exe scripts\demo_painel.py --captura docs\exemplo\painel-exemplo.png` (precisa do
+Microsoft Edge), também só com dados fictícios.

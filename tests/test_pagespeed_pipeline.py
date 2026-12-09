@@ -147,12 +147,17 @@ def test_rascunho_em_ingles_cita_o_teste_e_o_stop(cfg):
     from radar_leads.report.drafts import rascunho_en
 
     b = {"id": 1, "site_url": "https://lanches2.exemplo/"}
-    insp = {"classe_site": "site_real", "url_final": "https://lanches2.exemplo/", "ssl": 0, "mobile": 1}
+    insp = {"classe_site": "site_real", "url_final": "https://lanches2.exemplo/", "ssl": 1, "mobile": 1}
     ps = {"url": "https://lanches2.exemplo/", "nota_desempenho": 34, "lcp_ms": 3000.0, "cls": 0.0, "tbt_ms": 0.0}
     texto = rascunho_en({"nome": "Exemplo Diner", "categoria": "hamburgueria"}, analisar(b, insp, {}, cfg, ps),
                         ["apify"], cfg.remetente)
-    assert ("and saw that the website doesn't have the security padlock (HTTPS) and scored 34 out of 100 on "
-            "Google's speed test on mobile.") in texto and texto.endswith("just reply STOP.")
+    assert ("and saw that the website scored 34 out of 100 on Google's speed test on mobile."
+            in texto and texto.endswith("just reply STOP."))
+    # com HTTPS faltando também, o rascunho cita um fato só (D-052): o HTTPS vem antes da nota
+    sem_https = rascunho_en({"nome": "Exemplo Diner", "categoria": "hamburgueria"},
+                            analisar(b, {**insp, "ssl": 0}, {}, cfg, ps), ["apify"], cfg.remetente)
+    assert "and saw that the website doesn't have the security padlock (HTTPS)." in sem_https
+    assert "scored 34" not in sem_https
 
 
 def test_pipeline_mede_depois_da_nota(cfg, con, monkeypatch):

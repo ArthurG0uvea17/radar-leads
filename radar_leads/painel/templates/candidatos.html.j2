@@ -1,0 +1,73 @@
+{% extends "base.html.j2" %}
+{% block titulo %}Candidatos a duplicata{% endblock %}
+{% block conteudo %}
+<h1>Candidatos a duplicata</h1>
+<p class="nota">Lugares da fonte (Google Maps) que parecem um negócio que já está no banco, mas sem certeza. Nada é
+aplicado sozinho: a decisão é sua, a mesma do comando <code>radar candidatos</code>.
+<b>É o mesmo negócio</b> junta os dados da fonte ao negócio do banco. <b>São diferentes</b> faz o lugar entrar como
+negócio próprio, e o par não é proposto de novo. Nos dois casos o site é inspecionado de novo e a nota é refeita, o
+que leva alguns segundos. O painel não desfaz a decisão.</p>
+
+{% if erro %}<p class="alerta" role="alert">{{ erro }}</p>{% endif %}
+{% if resultado %}
+<p class="aviso-ok" role="status">Candidato #{{ resultado.id }} ({{ resultado.nome_fonte }})
+  {% if resultado.status == "confirmado" %}confirmado: juntado ao{% else %}recusado: entrou como negócio próprio, o{% endif %}
+  {% if resultado.business_id %}<a href="/leads/{{ resultado.business_id }}">lead #{{ resultado.business_id }}</a>{% else %}lead{% endif %}
+  · nota {{ "%g" | format(resultado.score) if resultado.score is not none else "-" }}
+  · site: {{ resultado.site }}.</p>
+{% endif %}
+{% if busca_rodando or ocupante is not none %}
+<p class="alerta" role="status">Há uma busca rodando{% if ocupante and ocupante.origem %} ({{ ocupante.origem }}){% endif %}.
+  Para decidir, espere ela terminar.{% if busca_rodando %} <a href="/busca/andamento">Acompanhar</a>{% endif %}</p>
+{% endif %}
+
+<nav class="abas" aria-label="Situação">
+{% for chave, rotulo in abas.items() %}
+  <a href="/candidatos?status={{ chave }}"{% if chave == status %} aria-current="page"{% endif %}>{{ rotulo }}
+    {%- if chave != "todos" %} <span class="contagem">{{ contagem[chave] }}</span>{% endif %}</a>
+{% endfor %}
+</nav>
+
+{% for c in itens %}
+<article class="par cartao">
+  <header class="par-topo">
+    <h2>#{{ c.id }} · {{ c.nome_fonte }}</h2>
+    {% if c.status != "pendente" %}<span class="status status-{{ "contatado" if c.status == "confirmado" else "descartado" }}">{{ c.status | capitalize }}</span>{% endif %}
+  </header>
+  <div class="lados">
+    <section>
+      <h3>Na fonte (Google Maps)</h3>
+      <dl class="fatos">
+        <dt>Nome</dt><dd>{{ c.nome_fonte }}</dd>
+        <dt>Endereço</dt><dd>{{ c.endereco_fonte or "-" }}</dd>
+      </dl>
+    </section>
+    <section>
+      <h3>No banco</h3>
+      <dl class="fatos">
+        <dt>Negócio</dt><dd>{{ c.nome_banco }} · <a href="/leads/{{ c.id_banco }}">#{{ c.id_banco }}</a></dd>
+        <dt>Endereço</dt><dd>{% if c.endereco_oculto %}<span class="suave">endereço do cadastro oculto (negócio individual)</span>{% else %}{{ c.endereco_banco or "-" }}{% endif %}</dd>
+        {% if c.tipo_cnpj %}<dt>No CNPJ</dt><dd>{{ c.tipo_cnpj }}: {{ c.efeito }}</dd>{% endif %}
+      </dl>
+    </section>
+  </div>
+  <p class="semelhanca">Nome {{ "%.0f" | format(c.similaridade) if c.similaridade is not none else "-" }}
+    · endereço {{ "%.0f" | format(c.similaridade_endereco) if c.similaridade_endereco is not none else "-" }}
+    <span class="suave">(de 0 a 100)</span>{% if c.motivo %} · {{ c.motivo }}{% endif %}</p>
+  {% if c.status == "pendente" %}
+  <div class="botoes">
+    <form method="post" action="/candidatos/{{ c.id }}/confirmar" data-decisao="Confirmar que #{{ c.id }} é o mesmo negócio do banco? O painel não desfaz.">
+      <input type="hidden" name="{{ campo_csrf }}" value="{{ csrf_token }}">
+      <button type="submit"{% if busca_rodando or ocupante is not none %} disabled{% endif %}>É o mesmo negócio</button>
+    </form>
+    <form method="post" action="/candidatos/{{ c.id }}/recusar" data-decisao="Recusar #{{ c.id }}? O lugar entra como negócio próprio e o par não volta.">
+      <input type="hidden" name="{{ campo_csrf }}" value="{{ csrf_token }}">
+      <button type="submit" class="secundario"{% if busca_rodando or ocupante is not none %} disabled{% endif %}>São diferentes</button>
+    </form>
+  </div>
+  {% endif %}
+</article>
+{% else %}
+<p class="vazio">Nenhum candidato{% if status != "todos" %} {{ status }}{% endif %}.</p>
+{% endfor %}
+{% endblock %}

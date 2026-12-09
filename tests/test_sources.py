@@ -203,9 +203,9 @@ def test_overpass_ocupado_desiste_depois_das_tentativas(cfg, con):
 
 # ---- CNPJ -----------------------------------------------------------------------
 
-def _estab(basico, ordem, dv, fantasia, sit, uf, mun, cnae, ddd1, tel1, email, inicio="20250310"):
-    cols = [basico, ordem, dv, "1", fantasia, sit, "20200101", "00", "", "", inicio, cnae, "", "RUA", "DR MATTA",
-            "100", "LOJA 2", "CENTRO", "28800000", uf, mun, ddd1, tel1, "", "", "", "", email, "", ""]
+def _estab(basico, ordem, dv, fantasia, sit, uf, mun, cnae, ddd1, tel1, email, inicio="20250310", secundaria=""):
+    cols = [basico, ordem, dv, "1", fantasia, sit, "20200101", "00", "", "", inicio, cnae, secundaria, "RUA",
+            "DR MATTA", "100", "LOJA 2", "CENTRO", "28800000", uf, mun, ddd1, tel1, "", "", "", "", email, "", ""]
     assert len(cols) == 30
     return cols
 
@@ -234,7 +234,8 @@ def zips_cnpj(tmp_path):
         _estab("66777888", "0001", "34", "RESTAURANTE SP", "02", "SP", "7107", "5611201", "11", "30000000", ""),
     ]))
     _zip(origem / "Estabelecimentos1.zip", "K3241.K03200Y1.D61108.ESTABELE", _csv([
-        _estab("77888999", "0001", "45", "BRASA BURGER", "02", "RJ", "5865", "5611203", "21", "900000007", ""),
+        _estab("77888999", "0001", "45", "BRASA BURGER", "02", "RJ", "5865", "5611203", "21", "900000007", "",
+               secundaria="4723700,6619302"),
     ]))
     _zip(origem / "Empresas0.zip", "K3241.K03200Y0.D61108.EMPRECSV", _csv([
         ["11222333", "NAVALHA BARBEARIA LTDA", "2062", "49", "1000,00", "01", ""],

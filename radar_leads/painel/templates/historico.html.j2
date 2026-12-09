@@ -1,0 +1,44 @@
+{% extends "base.html.j2" %}
+{% block titulo %}Histórico de buscas{% endblock %}
+{% block conteudo %}
+<div class="titulo-acoes"><h1>Histórico de buscas <small>{{ h.total }} no banco</small></h1><a class="botao" href="/cotas">Uso das cotas</a></div>
+<p class="nota">Cada execução que gravou no banco: buscas (painel, terminal e rotina diária), candidatos decididos,
+reinspeções e notas refeitas. O plano (dry-run) não grava e não aparece aqui. Horários no fuso deste computador.</p>
+{% if atual and atual.estado == "rodando" %}
+<p class="alerta" role="status">Há uma busca rodando no painel. <a href="/busca/andamento">Acompanhar</a></p>
+{% endif %}
+
+{% if h.runs %}
+<table class="historico">
+  <thead><tr>
+    <th class="num">#</th><th>Início</th><th>Duração</th><th>Origem</th><th>Cidade e categorias</th>
+    <th class="num">Novos</th><th class="num">Juntados</th><th class="num">Sites</th><th class="num">Erros</th><th>Consumo</th>
+  </tr></thead>
+  <tbody>
+  {% for r in h.runs %}
+    <tr>
+      <td class="num"><a href="/historico/{{ r.id }}">#{{ r.id }}</a></td>
+      <td class="num">{{ r.inicio }}</td>
+      <td class="num">{% if r.em_andamento %}<span class="etiqueta">sem fim gravado</span>{% else %}{{ r.duracao }}{% endif %}</td>
+      <td>{{ r.origem }}</td>
+      <td>{{ r.local or "-" }}{% if r.categorias %}<br><span class="suave">{{ r.categorias }}</span>{% endif %}</td>
+      <td class="num">{{ r.novos if r.novos is not none else "-" }}</td>
+      <td class="num">{{ r.juntados if r.juntados is not none else "-" }}</td>
+      <td class="num">{{ r.inspecionados if r.inspecionados is not none else "-" }}</td>
+      <td class="num">{% if r.erros %}<a href="/historico/{{ r.id }}#erros" class="com-erro">{{ r.erros }}</a>{% else %}0{% endif %}</td>
+      <td>{% for c in r.consumo %}<span class="consumo">{{ c.rotulo }}: {{ c.texto }}</span>{% else %}<span class="suave">-</span>{% endfor %}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% if h.paginas > 1 %}
+<nav class="paginas" aria-label="Páginas">
+  {% if h.atual > 1 %}<a href="/historico?pagina={{ h.atual - 1 }}">← mais novas</a>{% endif %}
+  <span>página {{ h.atual }} de {{ h.paginas }}</span>
+  {% if h.atual < h.paginas %}<a href="/historico?pagina={{ h.atual + 1 }}">mais antigas →</a>{% endif %}
+</nav>
+{% endif %}
+{% else %}
+<p class="vazio">Nenhuma busca gravada ainda. <a href="/busca">Fazer uma busca</a></p>
+{% endif %}
+{% endblock %}

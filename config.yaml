@@ -141,6 +141,14 @@ fontes:
     intervalo_por_dominio_s: 2.0
     max_bytes: 1500000
     reinspecionar_apos_dias: 30
+    # Agregadores e diretórios (D-052): endereço deles no campo "site" da fonte (ou para onde o site redireciona) não
+    # é site do negócio e não é visitado; vale como se a fonte não informasse site. "x.*" = qualquer domínio final
+    # (tripadvisor.pt, tripadvisor.com.br); com "/" olha também o começo do caminho. Instagram, Facebook e outras
+    # redes já são tratados como rede social (D-011, D-033), e agenda online como plataforma de agendamento.
+    agregadores: [foursquare.com, 4sq.com, swarmapp.com, tripadvisor.*, yelp.*, "google.*/maps", maps.google.*,
+                  maps.app.goo.gl, "goo.gl/maps", g.page, thefork.*, eltenedor.*, lafourchette.*, ubereats.com,
+                  glovoapp.com, just-eat.*, deliveroo.*, doordash.com, skipthedishes.com, zomato.com, opentable.*,
+                  restaurantguru.com, yellowpages.ca, paginasamarillas.es, pai.pt, cylex.*, hotfrog.*, cybo.com]
   # Fase 2 (ficarão enabled: true quando implementados)
   apify:
     enabled: false
@@ -209,25 +217,28 @@ cotas:
 
 # Países (D-048). nome: como o país entra no local da busca do Apify. idioma: termos de busca (categorias.*.termos)
 # e rascunho; sem rascunho no idioma, o rascunho sai em inglês. País fora da tabela: `padrao`, com o próprio código.
+# O rascunho sai na variante do país quando ela existe (pt-BR, pt-PT, en-US, en-CA, en-GB, es-ES; D-053); senão, na
+# padrão do idioma (pt: Brasil, en: inglês geral, es: Espanha).
 # admin_levels: troca a lista de níveis do município no OSM só para aquele país.
+# rotulo: o nome do país em português nas telas do painel (o `nome` continua o do local da busca do Apify).
 paises:
   padrao: {idioma: en}
-  BR: {nome: Brasil, idioma: pt}
-  PT: {nome: Portugal, idioma: pt}       # o rascunho em português é o do Brasil
-  ES: {nome: Spain, idioma: es}
-  FR: {nome: France, idioma: fr}
-  DE: {nome: Germany, idioma: de}
-  AT: {nome: Austria, idioma: de}
-  CH: {nome: Switzerland, idioma: de}    # país com mais de um idioma: confira o da cidade
-  BE: {nome: Belgium, idioma: fr}        # país com mais de um idioma: confira o da cidade
-  LU: {nome: Luxembourg, idioma: fr}
-  IE: {nome: Ireland, idioma: en}
-  IT: {nome: Italy, idioma: en}          # sem termos nem rascunho em italiano: inglês
-  NL: {nome: Netherlands, idioma: en}    # sem termos nem rascunho em neerlandês: inglês
-  GB: {nome: United Kingdom, idioma: en}
-  US: {nome: United States, idioma: en}
-  CA: {nome: Canada, idioma: en}         # Quebec fala francês: confira o da cidade
-  MX: {nome: Mexico, idioma: es}
+  BR: {nome: Brasil, rotulo: Brasil, idioma: pt}
+  PT: {nome: Portugal, rotulo: Portugal, idioma: pt}             # rascunho em português de Portugal (pt-PT, D-053)
+  ES: {nome: Spain, rotulo: Espanha, idioma: es}
+  FR: {nome: France, rotulo: França, idioma: fr}
+  DE: {nome: Germany, rotulo: Alemanha, idioma: de}
+  AT: {nome: Austria, rotulo: Áustria, idioma: de}
+  CH: {nome: Switzerland, rotulo: Suíça, idioma: de}             # país com mais de um idioma: confira o da cidade
+  BE: {nome: Belgium, rotulo: Bélgica, idioma: fr}               # país com mais de um idioma: confira o da cidade
+  LU: {nome: Luxembourg, rotulo: Luxemburgo, idioma: fr}
+  IE: {nome: Ireland, rotulo: Irlanda, idioma: en}
+  IT: {nome: Italy, rotulo: Itália, idioma: en}                  # sem termos nem rascunho em italiano: inglês
+  NL: {nome: Netherlands, rotulo: Países Baixos, idioma: en}     # sem termos nem rascunho em neerlandês: inglês
+  GB: {nome: United Kingdom, rotulo: Reino Unido, idioma: en}
+  US: {nome: United States, rotulo: Estados Unidos, idioma: en}
+  CA: {nome: Canada, rotulo: Canadá, idioma: en}                 # Quebec fala francês: confira o da cidade
+  MX: {nome: Mexico, rotulo: México, idioma: es}
 
 # Perfil de privacidade por país (D-048). AVISO DE RISCO, NÃO ACONSELHAMENTO JURÍDICO: resume regras de marketing
 # direto para lembrar o que checar antes de abordar. canais_checar: canais que o relatório marca com "checar regra
@@ -314,7 +325,14 @@ dedupe:
     salao_beleza: ["9602502"]
 
 scoring:
-  versao: "2026.12-v2"   # v2: só-CNPJ = "site não verificado" (D-031); plataforma de agendamento (D-033)
+  # v5 (D-054): e-mail de domínio inexistente (o site do domínio falhou no DNS, D-053) não soma o "tem e-mail" e não
+  # conta como contato. As notas v1 a v4 continuam no banco para comparar.
+  # v4 (D-052): o peso de "site quebrado" segue a causa: DNS, SSL e domínio estacionado valem inteiro; 404, outro erro
+  # HTTP e falta de resposta, confiança média; 403 e página quase vazia, "site não verificado" (confiança baixa).
+  # v3 (D-052): "sem site" de negócio que só o CNPJ e/ou o OpenStreetMap conhecem = "site não verificado", com
+  # confiança baixa. v2 (D-031, D-033): o mesmo só para o CNPJ. As notas v2 e v3 continuam no banco para comparar.
+  versao: "2026.12-v5"
+  fontes_sem_verificacao_de_site: [cnpj_receita, osm_overpass]
   pesos:
     sem_site: 40
     so_rede_social: 32
@@ -338,6 +356,10 @@ scoring:
   # Multiplica o peso de "sem_site" conforme a confiança da classificação.
   # Negócio que só o CNPJ conhece usa sempre "baixa" e aparece como "site não verificado" (D-031).
   confianca_sem_site: {baixa: 0.6, media: 0.85, alta: 1.0}
+  # Multiplica o peso de "site_quebrado" conforme a confiança da causa (D-052, v4).
+  confianca_site_quebrado: {baixa: 0.6, media: 0.85, alta: 1.0}
+  # E-mail de domínio inexistente soma o "tem e-mail"? false desde a v5 (D-054).
+  email_de_dominio_inexistente_conta: false
   limiares:
     site_lento_ms: 3000
     empresa_recente_dias: 365
@@ -359,6 +381,34 @@ relatorio:
   exigir_contato: true
   # Categoria fora do alvo (ex.: dentista que veio da busca de estética, D-038): fica no banco e no CSV.
   so_categorias_alvo: true
+
+# Categoria a conferir (D-055): selo no painel e no relatório quando a categoria parece errada. Não tira o lead
+# da tabela e não muda a nota. Sinal forte (selo): o CNAE principal não é um CNAE da categoria (nem um dos
+# `dedupe.cnaes_compativeis`), o nome tem palavra de outra atividade, ou há CNAE secundário de serviço financeiro
+# ou de lazer. MEI/EI usa só o nome público: nada do cadastro (D-044).
+categoria_a_conferir:
+  ocultar: false   # true: leads com selo saem da tabela do painel e do relatório (continuam no banco e no CSV)
+  # Palavras no nome que indicam outra atividade: começo de palavra, sem acento ("mercad" casa "Mercadinho").
+  nome:
+    comércio: [mercad, mercearia, supermercad, minimercad, hortifrut, acougue, distribuidora, atacad, armazem,
+               deposito, conveniencia, loja, magazine, papelaria]
+    serviço financeiro: [loteri, credito, financeira, cambio, emprestimo, consignad, correspondente]
+    lazer e eventos: [clube, boate, karaoke, sinuca, bilhar, tabacaria, academia, eventos, festas]
+  # CNAE secundário destas divisões (2 primeiros dígitos) vira selo.
+  divisoes_secundarias:
+    serviço financeiro: ["64", "65", "66"]
+    lazer: ["90", "91", "92", "93"]
+  exceto_cnae: ["6462000"]   # holdings de instituições não financeiras: não é serviço financeiro ao público
+  # Comércio (divisões 45 a 47) fora do ramo da categoria vira só uma dica no detalhe, sem selo. O do mesmo ramo
+  # (prefixos abaixo) é normal: bebidas e alimentos num restaurante, peças numa oficina, cosméticos num salão.
+  divisoes_comercio: ["45", "46", "47"]
+  ramo:
+    restaurante: ["4711", "4712", "4721", "4722", "4723", "4724", "4729", "463"]
+    hamburgueria: ["4711", "4712", "4721", "4722", "4723", "4724", "4729", "463"]
+    oficina_mecanica: ["45", "4732", "4744"]
+    barbearia: ["4772"]
+    salao_beleza: ["4772"]
+    clinica_estetica: ["4772"]
 
 # Possível MEI/EI pelo nome (D-039, aprovado em 2026-12-03): negócio SEM CNPJ (veio só do Maps ou do OSM) cujo
 # nome parece de pessoa física é tratado como MEI/EI e sai do relatório, como os MEI do CNPJ. É heurística.
@@ -384,7 +434,20 @@ grandes_e_redes:
   redes: [McDonald's, Mc Donald's, Burger King, Bob's, Subway, Habib's, Giraffas, Spoleto, KFC, Popeyes, Pizza Hut,
           Domino's, Outback, China in Box, Madero, Divino Fogão, Montana Grill, Coco Bambu, Applebee's,
           Vivenda do Camarão, Johnny Rockets, Espaçolaser, Pello Menos, Emagrecentro, Onodera, Depyl Action,
-          Jacques Janine, DPaschoal]
+          Jacques Janine, DPaschoal,
+          # Portugal, Espanha e Canadá (D-052, 2026-12-07): as que apareceram nos dados e outras comuns e inequívocas
+          Five Guys, Taco Bell, Wendy's, A&W, Starbucks, Tim Hortons, Dairy Queen, Little Caesars, Papa John's,
+          TGI Fridays, Red Lobster, Wingstop, Hard Rock Cafe, Hooters, Krispy Kreme, Honest Greens,
+          Midas, Speedy Auto, Norauto, Feu Vert, Euromaster, Bosch Car Service, Carglass, Jean Louis David,
+          Franck Provost, El Corte Inglés,
+          Telepizza, Vapiano, Pans & Company, H3, Vitaminas, SushiCome, Padaria Portuguesa, Companhia das Sandes,
+          Foster's Hollywood, Rodilla, VIPS, Ginos, 100 Montaditos, La Tagliatella, Goiko, Cañas y Tapas, Bocatta,
+          Lizarran, La Sureña, Muerde la Pasta, Marco Aldany, Llongueras, No+Vello, Confortauto,
+          Swiss Chalet, Pizza Pizza, Pizza Nova, Harvey's, Mary Brown's, Boston Pizza, The Keg, Jack Astor's,
+          Milestones, Kelseys, Booster Juice, Quiznos, 241 Pizza, Thai Express, Kinton Ramen, Gyubee, Richtree,
+          Pita Pit, Pita Land, Osmow's, Mucho Burrito, Panago, Golden Griddle, Scaddabush, Yogen Früz,
+          Mr. Lube, Jiffy Lube, Canadian Tire, Kal Tire, OK Tire,
+          First Choice Haircutters, Supercuts, Great Clips, Magicuts]
   # Mesmo nome (com alguma palavra distintiva) em tantos endereços diferentes no banco.
   mesmo_nome_enderecos_min: 3
   # Avaliações no Google Maps a partir das quais o lugar conta como grande. Em Rio Bonito o maior tem ~600.
@@ -397,7 +460,7 @@ grandes_e_redes:
 # nenhuma: nada acima foi medido (ex.: site sem problema e agenda online).
 oportunidades:
   mostrar_no_relatorio: true    # ativado em 2026-12-03, depois da conferência do Arthur (D-042)
-  # Quando mais de uma vale, a primeira desta lista é a principal; as outras viram secundárias.
+  # Quando mais de uma vale, a primeira desta lista é a principal; as outras ficam em "também" (D-052).
   prioridade: [site_novo, automacao_atendimento, reforma_site]
   reforma_site:
     lento_ms: 3000                # tempo medido pelo inspetor até a página responder
@@ -407,8 +470,11 @@ oportunidades:
     pagespeed_cls_max: 0.25       # CLS: quanto a página muda de lugar enquanto carrega
     pagespeed_tbt_max_ms: 600     # TBT: tempo em que a página fica sem responder enquanto carrega
   automacao_atendimento:
-    avaliacao_min: 4.5            # nota no Google Maps
-    avaliacoes_min: 50            # número de avaliações no Google Maps ("movimento")
-    aceitar_celular_como_whatsapp: true   # celular sem link wa.me conta (provável WhatsApp, não confirmado)
-    # Agenda online reconhecida (plataforma ou link de agendamento) enfraquece a automação: ela nunca é a
-    # principal e aparece só como secundária.
+    # D-052: vale com um canal público medido (link wa.me, celular ou telefone publicado) E um sinal de demanda
+    # medido. Sinal forte (pode ser a principal): categoria de agenda ou volume de avaliações no Google Maps.
+    avaliacoes_min: 50            # avaliações no Google Maps a partir das quais há volume de atendimento
+    categorias_agenda: [barbearia, salao_beleza, clinica_estetica, oficina_mecanica]
+    # Sinal fraco: restaurante e hamburgueria com horário publicado. A automação fica só em "também".
+    categorias_pedidos: [restaurante, hamburgueria]
+    # Também ficam só em "também": agenda online já em uso (plataforma ou link de agendamento, D-033 e D-034) e
+    # site ainda não inspecionado (não dá para saber se já há agenda).

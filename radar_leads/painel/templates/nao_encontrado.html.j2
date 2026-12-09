@@ -1,0 +1,11 @@
+{% extends "base.html.j2" %}
+{% block titulo %}{{ titulo or "Lead não encontrado" }}{% endblock %}
+{% block conteudo %}
+{% set volta = voltar or ("/leads", "Leads") %}
+<p class="voltar"><a href="{{ volta[0] }}">← {{ volta[1] }}</a></p>
+<h1>{{ titulo or "Lead não encontrado" }}</h1>
+{% if texto %}<p>{{ texto }}</p>{% else %}
+<p>Este lead não existe ou não aparece no painel: pediu para sair, é negócio individual sem canal público, parece nome
+de pessoa, é grande ou rede, ou está fora das categorias-alvo. O painel esconde o mesmo que o relatório.</p>
+{% endif %}
+{% endblock %}

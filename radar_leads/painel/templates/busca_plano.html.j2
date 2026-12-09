@@ -1,0 +1,53 @@
+{% extends "base.html.j2" %}
+{% block titulo %}Plano da busca{% endblock %}
+{% block conteudo %}
+<p class="voltar"><a href="/busca">← Nova busca</a></p>
+<h1>Plano da busca <small>dry-run: nada foi gravado nem cobrado</small></h1>
+{% if erro %}<p class="alerta" role="alert">{{ erro }}</p>{% endif %}
+
+<section class="cartao">
+  <dl class="fatos">
+    <dt>Cidade</dt><dd>{{ p.pedido.cidade }}{% if p.pedido.regiao %}, {{ p.pedido.regiao }}{% endif %} ({{ p.pedido.pais }})</dd>
+    <dt>Categorias</dt><dd>{{ categorias | join(", ") }}</dd>
+    <dt>Fontes</dt><dd>{{ fontes | join(", ") }}</dd>
+    <dt>PageSpeed</dt><dd>{{ "sim" if p.pedido.pagespeed else "não" }}</dd>
+  </dl>
+
+  {% if p.pedido.com_apify %}
+  <h2>Custo do Apify</h2>
+  {% if p.apify %}
+  <dl class="fatos">
+    <dt>Estimativa</dt><dd>{% if p.estimativa_apify is not none %}<strong>US$ {{ "%.4f" | format(p.estimativa_apify) }}</strong>{% if p.apify.calculo %} <span class="suave">({{ p.apify.calculo }})</span>{% endif %}{% else %}sem estimativa{% endif %}</dd>
+    <dt>Teto desta busca</dt><dd>US$ {{ "%.2f" | format(p.teto_apify) }} <span class="suave">(o menor entre US$ {{ "%.2f" | format(teto_busca) }} por busca, o teto do config e o que falta para US$ {{ "%.2f" | format(teto_mes) }} no mês; vira o limite de cobrança no próprio Apify)</span></dd>
+    <dt>Gasto no mês</dt><dd>US$ {{ "%.2f" | format(p.gasto_apify_mes) }} de US$ {{ "%.2f" | format(teto_mes) }} <span class="suave">(pelo registro de cotas)</span></dd>
+    {% if p.apify.lugares_max %}<dt>Lugares</dt><dd>até {{ p.apify.lugares_max }} ({{ p.apify.lugares_por_busca }} por busca)</dd>{% endif %}
+    {% if p.apify.conta_apify %}<dt>Conta</dt><dd>{{ p.apify.conta_apify }}</dd>{% endif %}
+  </dl>
+  {% endif %}
+  {% endif %}
+
+  <h2>Plano</h2>
+  <pre class="log">{% for linha in p.linhas %}{{ linha }}
+{% endfor %}</pre>
+</section>
+
+{% if p.bloqueio %}
+<p class="alerta" role="alert">Esta busca não pode rodar: {{ p.bloqueio }}.</p>
+<p><a class="botao" href="/busca">Mudar a busca</a></p>
+{% else %}
+<form method="post" action="/busca/executar" class="cartao executar">
+  <input type="hidden" name="{{ campo_csrf }}" value="{{ csrf_token }}">
+  <input type="hidden" name="plano" value="{{ p.token }}">
+  {% if p.pedido.com_apify %}
+  <label class="confirmar"><input type="checkbox" name="confirmo_apify" value="sim" required>
+    Confirmo o uso pago do Apify nesta busca: estimativa de US$ {{ "%.4f" | format(p.estimativa_apify or 0) }}, com cobrança
+    limitada a US$ {{ "%.2f" | format(p.teto_apify) }} (teto de US$ {{ "%.2f" | format(teto_mes) }} no mês).</label>
+  {% endif %}
+  <div class="botoes">
+    <button type="submit">Executar a busca</button>
+    <a class="botao" href="/busca">Mudar a busca</a>
+    <span class="suave">O plano vale por {{ validade_min }} minutos e só uma vez. A busca roda em segundo plano; nada é enviado.</span>
+  </div>
+</form>
+{% endif %}
+{% endblock %}

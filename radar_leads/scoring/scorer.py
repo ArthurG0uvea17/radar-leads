@@ -7,13 +7,14 @@ from datetime import UTC, date, datetime
 from typing import Any
 
 from radar_leads.config import Config
+from radar_leads.inspection.classify import CAUSAS_NAO_VERIFICADAS, CONFIANCA_QUEBRA, causa_quebra
 from radar_leads.models import ScoreResult
-from radar_leads.normalize.address import normalizar_cidade
+from radar_leads.normalize.address import email_dominio_inexistente, normalizar_cidade
 from radar_leads.normalize.phone import is_celular_br
 
 CLASSES_FRACAS = {"sem_site", "so_rede_social", "plataforma_agendamento", "construtor_gratuito", "site_quebrado"}
-# Negócio que só o CNPJ conhece: ninguém procurou o site dele (a Receita não informa site). D-031.
-FONTES_SEM_VERIFICACAO_DE_SITE = frozenset({"cnpj_receita"})
+# Negócio que só fontes sem informação de site conhecem: ninguém procurou o site dele. A lista vem do config
+# (`scoring.fontes_sem_verificacao_de_site`, versionada com a nota): v2 só o CNPJ (D-031), v3 também o OSM (D-052).
 
 ROTULOS = {
     "sem_site": "não encontrei site",
@@ -22,6 +23,7 @@ ROTULOS = {
     "plataforma_agendamento": "só plataforma de agendamento",
     "construtor_gratuito": "site em construtor gratuito",
     "site_quebrado": "site fora do ar ou quebrado",
+    "site_quebrado_nao_verificado": "site não verificado (pode bloquear robôs ou depender de JavaScript)",
     "site_real": "já tem site próprio",
     "construtor_dominio_proprio": "site de construtor (Wix etc.)",
     "sem_ssl": "sem HTTPS",
@@ -43,6 +45,8 @@ ROTULOS = {
 class Sinais:
     classe_site: str | None = None
     confianca: str | None = None
+    http_status: int | None = None  # da inspeção: com `erro`, dá a causa do "site quebrado" (D-052)
+    erro: str | None = None
     ssl: bool | None = None
     mobile: bool | None = None
     tempo_ms: int | None = None
@@ -52,6 +56,7 @@ class Sinais:
     telefone_movel: bool = False
     telefone_fixo: bool = False
     email: bool = False
+    email_dominio_inexistente: bool = False  # o site do domínio do e-mail falhou no DNS (D-053)
     categoria: str | None = None
     cidade: str | None = None
     data_abertura: str | None = None
@@ -71,6 +76,8 @@ def sinais_de(business: dict[str, Any], inspecao: dict[str, Any] | None,
     return Sinais(
         classe_site=insp.get("classe_site"),
         confianca=insp.get("confianca"),
+        http_status=insp.get("http_status"),
+        erro=insp.get("erro"),
         ssl=_b(insp.get("ssl")),
         mobile=_b(insp.get("mobile")),
         tempo_ms=insp.get("tempo_ms"),
@@ -80,6 +87,7 @@ def sinais_de(business: dict[str, Any], inspecao: dict[str, Any] | None,
         telefone_movel=is_celular_br(tel) if tel else False,
         telefone_fixo=bool(tel) and not is_celular_br(tel),
         email=bool(business.get("email")),
+        email_dominio_inexistente=email_dominio_inexistente(business.get("email"), insp),
         categoria=business.get("categoria"),
         cidade=business.get("cidade_normalizada") or normalizar_cidade(business.get("cidade")),
         data_abertura=business.get("data_abertura"),
@@ -89,9 +97,13 @@ def sinais_de(business: dict[str, Any], inspecao: dict[str, Any] | None,
     )
 
 
-def site_nao_verificado(s: Sinais) -> bool:
-    """O negócio só veio de fontes que não dizem nada sobre site (ex.: só do CNPJ)."""
-    return bool(s.fontes) and s.fontes <= FONTES_SEM_VERIFICACAO_DE_SITE
+def fontes_sem_verificacao(fontes: frozenset[str] | set[str], cfg: Config) -> bool:
+    """O negócio só veio de fontes que não dizem nada sobre site (ex.: só do CNPJ ou só do OpenStreetMap)."""
+    return bool(fontes) and set(fontes) <= set(cfg.scoring.fontes_sem_verificacao_de_site)
+
+
+def site_nao_verificado(s: Sinais, cfg: Config) -> bool:
+    return fontes_sem_verificacao(s.fontes, cfg)
 
 
 def _b(v: Any) -> bool | None:
@@ -110,11 +122,18 @@ def pontuar(s: Sinais, cfg: Config, hoje: date | None = None) -> ScoreResult:
 
     classe = s.classe_site
     if classe == "sem_site":
-        if site_nao_verificado(s):
-            # Só o CNPJ conhece o negócio: confiança no máximo baixa e motivo honesto (D-031).
+        if site_nao_verificado(s, cfg):
+            # Ninguém procurou o site (só CNPJ ou OSM): confiança no máximo baixa e motivo honesto (D-031, D-052).
             add("sem_site", cfg.scoring.confianca_sem_site.get("baixa", 0.6), como="site_nao_verificado")
         else:
             add("sem_site", cfg.scoring.confianca_sem_site.get(s.confianca or "baixa", 0.6))
+    elif classe == "site_quebrado" and cfg.scoring.confianca_site_quebrado:
+        # O peso segue a causa (D-052, v4): DNS/SSL inteiro, 404 e afins com confiança média, 403 e página quase
+        # vazia como "site não verificado".
+        causa = causa_quebra(s.http_status, s.erro)
+        mult = cfg.scoring.confianca_site_quebrado.get(CONFIANCA_QUEBRA[causa], 1.0)
+        add("site_quebrado", mult,
+            como="site_quebrado_nao_verificado" if causa in CAUSAS_NAO_VERIFICADAS else None)
     elif classe in ("so_rede_social", "plataforma_agendamento", "construtor_gratuito", "site_quebrado", "site_real"):
         add(classe)
 
@@ -130,13 +149,16 @@ def pontuar(s: Sinais, cfg: Config, hoje: date | None = None) -> ScoreResult:
         if s.form_contato is False:
             add("sem_form_contato")
 
+    # v5 (D-054): e-mail de domínio inexistente não chega, então não é contato. Sem a chave no config (notas
+    # antigas), ele conta como antes.
+    email = s.email and not (s.email_dominio_inexistente and not cfg.scoring.email_de_dominio_inexistente_conta)
     if s.whatsapp:
         add("whatsapp")
     if s.telefone_movel:
         add("telefone_movel")
-    if s.email:
+    if email:
         add("email")
-    if not (s.whatsapp or s.telefone_movel or s.telefone_fixo or s.email):
+    if not (s.whatsapp or s.telefone_movel or s.telefone_fixo or email):
         add("sem_contato")
 
     if s.categoria and s.categoria in cfg.busca.categorias:

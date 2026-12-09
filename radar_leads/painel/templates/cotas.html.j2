@@ -1,0 +1,64 @@
+{% extends "base.html.j2" %}
+{% block titulo %}Cotas{% endblock %}
+{% block conteudo %}
+<div class="titulo-acoes"><h1>Cotas</h1><a class="botao" href="/historico">Histórico de buscas</a></div>
+<p class="nota">Toda chamada com cota ou custo passa pelo ledger antes de sair. Teto = limite menos a margem de
+segurança ({{ "%.0f" | format(c.margem * 100) }}%): ao chegar no teto, a fonte para sozinha. Fonte com cota e sem
+limite no config fica bloqueada.</p>
+
+<table class="cotas">
+  <thead><tr>
+    <th>Fonte</th><th>Período</th><th class="num">Consumido</th><th class="num">Teto</th><th class="num">Limite</th>
+    <th class="num">Saldo</th><th>Uso</th><th>No config</th>
+  </tr></thead>
+  <tbody>
+  {% for f in c.fontes %}
+    <tr>
+      <td>{{ f.rotulo }}</td>
+      <td>{{ f.periodo }}</td>
+      {% if f.usd %}
+      <td class="num">US$ {{ "%.2f" | format(f.consumido) }}</td><td class="num">US$ {{ "%.2f" | format(f.teto) }}</td>
+      <td class="num">US$ {{ "%.2f" | format(f.limite) }}</td><td class="num">US$ {{ "%.2f" | format(f.saldo) }}</td>
+      {% else %}
+      <td class="num">{{ f.consumido_texto }}</td><td class="num">{{ "%g" | format(f.teto) }}</td>
+      <td class="num">{{ "%g" | format(f.limite) }}</td><td class="num">{{ "%g" | format(f.saldo) }}</td>
+      {% endif %}
+      <td><meter min="0" max="{{ f.teto if f.teto > 0 else 1 }}" low="{{ f.teto * 0.7 }}" high="{{ f.teto * 0.9 }}" optimum="0" value="{{ f.consumido }}" title="{{ "%.0f" | format(f.pct) }}% do teto">{{ "%.0f" | format(f.pct) }}%</meter></td>
+      <td>{% if f.ligada %}ligada{% else %}<span class="suave">desligada</span>{% endif %}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="8" class="vazio">Nenhuma cota configurada.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<section class="cartao apify">
+  <h2>Apify pela Nova busca</h2>
+  <p>O painel usa no máximo <strong>US$ {{ "%.2f" | format(teto_busca) }}</strong> por busca e
+    <strong>US$ {{ "%.2f" | format(teto_mes) }}</strong> no mês, abaixo do teto do ledger.
+    Gasto no mês: <strong>US$ {{ "%.2f" | format(c.apify_mes) }}</strong>
+    (sobram US$ {{ "%.2f" | format([teto_mes - c.apify_mes, 0] | max) }} para o painel).
+    Cada busca com Apify pede a sua confirmação.</p>
+</section>
+
+<h2>Consumo por mês</h2>
+{% if c.por_mes %}
+<table>
+  <thead><tr><th>Mês</th><th>Fonte</th><th class="num">Consumo</th><th class="num">Registros</th></tr></thead>
+  <tbody>
+  {% for m in c.por_mes %}
+    <tr><td class="num">{{ m.mes }}</td><td>{{ m.rotulo }}</td><td class="num">{{ m.texto }}</td><td class="num">{{ m.registros }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+<p class="nota">Mês em UTC, como o ledger conta.</p>
+{% else %}<p class="vazio">Nenhum consumo registrado ainda.</p>{% endif %}
+
+<h2>Últimos registros</h2>
+{% if c.recentes %}
+<p class="nota">Uma linha por busca e fonte, com o total e quantos registros o ledger gravou. Registro fora de uma busca
+(teste de uma fonte) junta por dia. O endereço do site medido não aparece nas notas.</p>
+{% with grupos = c.recentes, so_uma_busca = false %}{% include "_consumo_agrupado.html.j2" %}{% endwith %}
+<p class="nota">Os {{ c.recentes | length }} grupos mais recentes.</p>
+{% else %}<p class="vazio">Nenhum registro.</p>{% endif %}
+{% endblock %}

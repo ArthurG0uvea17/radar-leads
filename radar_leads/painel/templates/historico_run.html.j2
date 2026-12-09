@@ -1,0 +1,72 @@
+{% extends "base.html.j2" %}
+{% block titulo %}Busca #{{ run.id }}{% endblock %}
+{% block conteudo %}
+<p class="voltar"><a href="/historico">← Histórico</a></p>
+<h1>Busca #{{ run.id }} <small>{{ run.origem }}</small></h1>
+
+<div class="detalhe">
+<section class="cartao">
+  <h2>Execução</h2>
+  <dl class="fatos">
+    <dt>Início</dt><dd>{{ run.inicio }}</dd>
+    <dt>Fim</dt><dd>{% if run.em_andamento %}sem fim gravado (rodando ou interrompida){% else %}{{ run.fim }}{% endif %}</dd>
+    <dt>Duração</dt><dd>{{ run.duracao }}</dd>
+    {% for rotulo, valor in run.lista_parametros %}<dt>{{ rotulo }}</dt><dd>{{ valor }}</dd>{% endfor %}
+    {% if run.relatorio %}<dt>Relatório</dt><dd><code>{{ run.relatorio }}</code> <span class="suave">(em data/relatorios)</span></dd>{% endif %}
+  </dl>
+  {% if run.local and run.parametros.cidade %}
+  <p><a class="botao" href="/leads?cidade={{ run.parametros.cidade | urlencode }}">Ver os leads de {{ run.parametros.cidade }}</a></p>
+  {% endif %}
+</section>
+
+<section class="cartao">
+  <h2>Resultado</h2>
+  {% if run.numeros %}
+  <dl class="fatos">
+    {% for rotulo, valor in run.numeros %}<dt>{{ rotulo }}</dt><dd class="num-esq">{{ "%g" | format(valor) }}</dd>{% endfor %}
+    <dt>Erros</dt><dd>{{ run.erros }}</dd>
+  </dl>
+  {% else %}<p class="vazio">Sem números gravados.</p>{% endif %}
+  <h2>Consumo de cota</h2>
+  {% if run.consumo %}
+  <ul class="fora">{% for c in run.consumo %}<li>{{ c.rotulo }}: <strong>{{ c.texto }}</strong></li>{% endfor %}</ul>
+  {% else %}<p class="vazio">Nenhum consumo de cota registrado nesta busca.</p>{% endif %}
+</section>
+</div>
+
+{% if run.por_fonte %}
+<h2>Por fonte</h2>
+<table>
+  <thead><tr><th>Fonte</th><th class="num">Lidos</th><th class="num">Novos</th><th class="num">Juntados</th><th class="num">Candidatos</th></tr></thead>
+  <tbody>
+  {% for f in run.por_fonte %}
+    <tr><td>{{ f.rotulo }}</td><td class="num">{{ f.lidos if f.lidos is defined else "-" }}</td>
+      <td class="num">{{ f.novos if f.novos is defined else "-" }}</td>
+      <td class="num">{{ f.mesclados if f.mesclados is defined else "-" }}</td>
+      <td class="num">{{ f.candidatos if f.candidatos is defined else "-" }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+
+<h2 id="erros">Erros</h2>
+{% if run.erros_tela %}
+<p class="nota">Erros isolados: a busca seguiu sem o item. E-mail e CNPJ aparecem ocultos.</p>
+<table>
+  <thead><tr><th>Etapa</th><th>Alvo</th><th>Tipo</th><th>Mensagem</th></tr></thead>
+  <tbody>
+  {% for e in run.erros_tela %}
+    <tr><td>{{ e.etapa }}</td>
+      <td>{% if e.alvo.lead %}<a href="/leads/{{ e.alvo.lead }}">{{ e.alvo.texto }}</a>{% else %}{{ e.alvo.texto }}{% endif %}</td>
+      <td>{{ e.tipo }}</td><td class="mensagem">{{ e.msg }}</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% else %}<p class="vazio">Nenhum erro.</p>{% endif %}
+
+{% if run.grupos %}
+<h2>Registros de cota desta busca</h2>
+<p class="nota">Por fonte, com quantos registros o ledger gravou. O endereço do site medido não aparece nas notas.</p>
+{% with grupos = run.grupos, so_uma_busca = true %}{% include "_consumo_agrupado.html.j2" %}{% endwith %}
+{% endif %}
+{% endblock %}
